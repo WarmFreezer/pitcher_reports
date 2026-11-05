@@ -363,6 +363,7 @@ function renderPitchByPitch(panel, report) {
         panel.append(h('p', 'No pitches found for the selected games.'));
         return;
     }
+    const lim = veloScale(report.at_bats.flatMap(ab => ab.pitches.map(p => p.velo)));
     for (const ab of report.at_bats) {
         const block = h('div', undefined, 'graph-block');
         block.append(h('p', `${ab.inning} · vs ${ab.batter_name} (${ab.batter_side})${ab.result ? ' — ' + ab.result : ''}`, 'graph-title'));
@@ -382,35 +383,120 @@ function renderPitchByPitch(panel, report) {
         tableWrap.append(scroll);
 
         const layout = h('div', undefined, 'pbp-ab');
-        layout.append(zoneSvg(ab.pitches), tableWrap);
+        layout.append(zoneSvg(ab.pitches, lim), tableWrap);
         block.append(layout);
         panel.append(block);
     }
 }
 
-// Strike-zone panel: numbered dots at plate location (catcher's view), 5 ft square.
-// shortcut: dots are one color, not velo-scaled like the PDF; add the scale if coaches ask.
-function zoneSvg(pitches) {
+// Same cool-to-hot scale as the PDF and the web charts (app/services/velo_scale.py).
+const TEMPERATURE = [[0, '#2c7bb6'], [0.25, '#abd9e9'], [0.5, '#ffffbf'], [0.75, '#fdae61'], [1, '#d7191c']];
+const PLATE_FRONT_FT = 17 / 12;
+const PATH_STEPS = 16;
+
+// The (low, high) ends of the color scale: first and third quartile of the speeds, at least 1 mph
+// apart; null with no speeds. Shared across a report so a pitch is one color on every panel.
+function veloScale(velos) {
+    const v = velos.filter(x => x != null).sort((a, b) => a - b);
+    if (!v.length) return null;
+    if (v.length === 1) return [v[0] - 0.5, v[0] + 0.5];
+    const q = f => {
+        const pos = (v.length - 1) * f, lo = Math.floor(pos), hi = Math.min(lo + 1, v.length - 1);
+        return v[lo] + (v[hi] - v[lo]) * (pos - lo);
+    };
+    let [lo, hi] = [q(0.25), q(0.75)];
+    if (hi - lo < 1) [lo, hi] = [(lo + hi) / 2 - 0.5, (lo + hi) / 2 + 0.5];
+    return [lo, hi];
+}
+
+function temperatureColor(t) {
+    t = Math.min(Math.max(t, 0), 1);
+    const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    for (let i = 1; i < TEMPERATURE.length; i++) {
+        const [p1, c1] = TEMPERATURE[i], [p0, c0] = TEMPERATURE[i - 1];
+        if (t <= p1) {
+            const f = (t - p0) / (p1 - p0), a = rgb(c0), b = rgb(c1);
+            return `rgb(${a.map((x, k) => Math.round(x + (b[k] - x) * f)).join(',')})`;
+        }
+    }
+    return TEMPERATURE[TEMPERATURE.length - 1][1];
+}
+
+// (x, height) points from release to the front of the plate in the pitcher's view, from
+// TrackMan's fitted trajectory: p0 + v0*t + a*t^2/2 over the flight time. [] if it never reaches the plate.
+function flightPath([x0, y0, z0, vx0, vy0, vz0, ax0, ay0, az0]) {
+    if (ay0 === 0) return [];
+    const disc = vy0 ** 2 - 2 * ay0 * (y0 - PLATE_FRONT_FT);
+    if (disc < 0) return [];
+    const total = (-vy0 - Math.sqrt(disc)) / ay0;
+    if (!(total > 0)) return [];
+    return Array.from({ length: PATH_STEPS + 1 }, (_, i) => {
+        const t = total * i / PATH_STEPS;
+        return [x0 + vx0 * t + ax0 * t * t / 2, z0 + vz0 * t + az0 * t * t / 2];
+    });
+}
+
+function pitchPoints(p) {
+    const path = p.flight ? flightPath(p.flight) : [];
+    if (path.length) return path;
+    // No usable trajectory: just the plate location, mirrored to the pitcher's view.
+    return p.plate_loc_side == null || p.plate_loc_height == null ? [] : [[-p.plate_loc_side, p.plate_loc_height]];
+}
+
+let zoneSvgCount = 0;
+
+// Flight-path panel, as in the PDF: every pitch's path from release to the plate (pitcher's view),
+// colored by velocity and numbered where it crosses the plate, with a velocity key on the right.
+// 7 ft square plot (x -3.5..3.5, height 0..7), plus 1.6 ft for the key.
+function zoneSvg(pitches, lim) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '-2.5 0 5 5');
-    svg.setAttribute('width', 180);
+    svg.setAttribute('viewBox', '-3.5 0 8.6 7');
+    svg.setAttribute('width', 221);
     svg.setAttribute('height', 180);
-    const add = (tag, attrs, text) => {
+    const add = (tag, attrs, text, parent = svg) => {
         const node = document.createElementNS(ns, tag);
         for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
         if (text !== undefined) node.textContent = text;
-        svg.append(node);
+        parent.append(node);
+        return node;
     };
-    // Frame, then the zone (17in plate = ±0.708ft, 1.5-3.5ft), y flipped so up is up.
-    add('rect', { x: -2.5, y: 0, width: 5, height: 5, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.03 });
-    add('rect', { x: -0.708, y: 5 - 3.5, width: 1.417, height: 2, fill: 'none', stroke: 'currentColor', 'stroke-width': 0.03, 'stroke-dasharray': '0.12 0.08' });
+    const Y = h => 7 - h;   // SVG y grows downward
+    const clampX = x => Math.min(Math.max(x, -3.28), 3.28);
+    const clampY = h => Y(Math.min(Math.max(h, 0.22), 6.78));
+    const line = { fill: 'none', stroke: 'currentColor' };
+
+    // Frame, the zone (17in plate = ±0.708ft, 1.5-3.5ft) and home plate tilted back (far edge narrower).
+    add('rect', { x: -3.5, y: 0, width: 7, height: 7, ...line, 'stroke-width': 0.03 });
+    add('rect', { x: -0.708, y: Y(3.5), width: 1.417, height: 2, ...line, 'stroke-width': 0.03, 'stroke-dasharray': '0.12 0.08' });
+    add('polygon', { points: [[-0.35, 0.025], [0.35, 0.025], [0.27, 0.33], [0, 0.6], [-0.27, 0.33]]
+        .map(([x, h]) => `${x},${Y(h)}`).join(' '), ...line, 'stroke-width': 0.02, opacity: 0.7 });
+
     for (const p of pitches) {
-        if (p.plate_loc_side == null || p.plate_loc_height == null) continue;
-        const x = Math.min(Math.max(p.plate_loc_side, -2.3), 2.3);
-        const y = 5 - Math.min(Math.max(p.plate_loc_height, 0.2), 4.8);
-        add('circle', { cx: x, cy: y, r: 0.17, fill: 'var(--accent)', stroke: 'currentColor', 'stroke-width': 0.02 });
-        add('text', { x, y: y + 0.07, 'text-anchor': 'middle', 'font-size': 0.2, 'font-weight': 700, fill: 'var(--text-on-accent)' }, p.number);
+        const points = pitchPoints(p).map(([x, h]) => [clampX(x), clampY(h)]);
+        if (!points.length) continue;
+        const fill = p.velo != null && lim ? temperatureColor((p.velo - lim[0]) / (lim[1] - lim[0])) : '#888888';
+        if (points.length > 1) {
+            const d = points.map(pt => pt.join(',')).join(' ');
+            // A dark underlay keeps the pale middle of the scale visible.
+            add('polyline', { points: d, fill: 'none', stroke: 'rgba(0,0,0,0.6)', 'stroke-width': 0.09, 'stroke-linejoin': 'round' });
+            add('polyline', { points: d, fill: 'none', stroke: fill, 'stroke-width': 0.05, 'stroke-linejoin': 'round' });
+        }
+        const [x, y] = points[points.length - 1];
+        const [r, g, b] = (fill.match(/\d+/g) || [136, 136, 136]).map(Number);
+        add('circle', { cx: x, cy: y, r: 0.17, fill, stroke: '#111111', 'stroke-width': 0.02 });
+        add('text', { x, y: y + 0.07, 'text-anchor': 'middle', 'font-size': 0.2, 'font-weight': 700,
+                      fill: 0.299 * r + 0.587 * g + 0.114 * b > 128 ? '#111111' : '#ffffff' }, p.number);
+    }
+
+    if (lim) {
+        const id = `pbp-velo-${zoneSvgCount++}`;
+        const grad = add('linearGradient', { id, x1: 0, y1: 1, x2: 0, y2: 0 }, undefined, add('defs', {}));
+        TEMPERATURE.forEach(([offset, color]) => add('stop', { offset, 'stop-color': color }, undefined, grad));
+        add('rect', { x: 3.75, y: 2, width: 0.3, height: 3, fill: `url(#${id})`, stroke: 'currentColor', 'stroke-width': 0.02 });
+        [[5, lim[0]], [3.5, (lim[0] + lim[1]) / 2], [2, lim[1]]].forEach(([y, v]) =>
+            add('text', { x: 4.15, y: y + 0.1, 'font-size': 0.28, fill: 'currentColor' }, v.toFixed(0)));
+        add('text', { x: 3.9, y: 1.65, 'text-anchor': 'middle', 'font-size': 0.28, 'font-weight': 700, fill: 'currentColor' }, 'mph');
     }
     return svg;
 }

@@ -332,6 +332,33 @@ async function updateUserRole(userId, role) {
     }
 }
 
+async function inviteRequest(url, method, body) {
+    try {
+        const response = await fetch(url, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: body && JSON.stringify(body)
+        });
+        const data = await response.json();
+        if (response.ok) {
+            toast(data.message, 'success');
+            setTimeout(() => window.location.reload(), 1000);
+        } else {
+            toast(data.error || 'Invite request failed.', 'error');
+        }
+    } catch {
+        toast('An error occurred. Please try again.', 'error');
+    }
+}
+
+function addInvite() {
+    inviteRequest('/api/subscription/invites', 'POST', { email: document.getElementById('invite-email').value });
+}
+
+function deleteInvite(inviteId) {
+    inviteRequest(`/api/subscription/invites/${inviteId}`, 'DELETE');
+}
+
 // ── Subscription management ───────────────────────────────────────────────────
 
 async function startSubscription() {

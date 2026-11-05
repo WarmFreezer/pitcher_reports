@@ -203,7 +203,7 @@ account's `chart_style` (`auto` = heatmap, `pitch_point` = scatter) and `chart_c
 A heatmap is a per-pitch-type Gaussian KDE, falling back to points for a type with fewer than
 8 pitches; colored by velocity it shows mean velocity per cell. The velocity scale runs from
 the pitcher's own first to third quartile, taken before filtering so colors keep their meaning
-as the sliders move. The at-bat panels in the pitch-by-pitch PDFs are not Plotly: `ab_chart.py` draws each as native ReportLab vector shapes (numbered dots colored on the same cool-to-hot scale, from `velo_scale.py`), so they cost almost nothing and need no browser or image files.
+as the sliders move. The at-bat panels in the pitch-by-pitch PDFs are not Plotly: `ab_chart.py` draws each as native ReportLab vector shapes (full flight paths and numbered plate dots colored on the same cool-to-hot scale, from `velo_scale.py`), so they cost almost nothing and need no browser or image files.
 
 ## Known gaps (as of writing)
 

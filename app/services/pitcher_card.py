@@ -66,8 +66,10 @@ def build_pitcher_charts(
             rows, prefs.color_by, prefs.view, velo_lim, prefs.show_arrows)
     return PitcherCharts(
         figures={
-            'heat_left': plotly_charts.location_figure(rows, 'Left', prefs.color_by, prefs.view, velo_lim),
-            'heat_right': plotly_charts.location_figure(rows, 'Right', prefs.color_by, prefs.view, velo_lim),
+            'heat_left': plotly_charts.location_figure(
+                rows, 'Left', prefs.color_by, prefs.view, velo_lim, prefs.show_hit_indication),
+            'heat_right': plotly_charts.location_figure(
+                rows, 'Right', prefs.color_by, prefs.view, velo_lim, prefs.show_hit_indication),
             'break': break_fig,
         },
         legend=report.pitch_break_map_legend(rows, pitcher_id),

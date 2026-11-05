@@ -27,6 +27,7 @@ import pandas as pd
 
 from app.services.catching_report import MIN_NOTABLE_FRAMING_VALUE
 from app.services.hitter_report import classify_hit_type
+from app.services.pitch_stats import FLIGHT_COLUMNS
 from app.services.velo_scale import TEMPERATURE, velo_scale
 from app.services.report_theme import (
     BASEBALL_WIDTH,
@@ -63,6 +64,9 @@ _SYMBOL_BY_ABBR = {
 
 # Batted-ball type is the marker shape on the spray chart, in every color mode.
 _SYMBOL_BY_HIT_TYPE = {'Ground': 'circle', 'Line': 'star', 'Fly': 'x', 'Pop': 'cross'}
+
+# Hit indication on the pitch location maps; any other call stays a dot.
+_SYMBOL_BY_CALL = {'InPlay': 'x', 'StrikeSwinging': 'star'}
 
 # Lost framing (red) through a call that matched the model (pale) to stolen (blue).
 FRAMING_COLORSCALE = ((0.0, '#b2182b'), (0.5, '#f7f7f7'), (1.0, '#2166ac'))
@@ -429,7 +433,8 @@ def _zone_shapes() -> list[dict[str, Any]]:
          'x0': -ZONE_SIDE - pad, 'x1': ZONE_SIDE + pad, 'y0': ZONE_BOTTOM - pad, 'y1': ZONE_TOP + pad,
          'line': {'color': MUTED, 'width': 1, 'dash': 'dot'}},
         {'type': 'path', 'name': 'muted', 'layer': 'above',
-         'path': 'M -0.35,0.025 L 0.35,0.025 L 0.35,0.45 L 0,0.8 L -0.35,0.45 Z',
+         # Tilted back: the far (top) edges are narrower and shorter than the near (bottom) edge.
+         'path': 'M -0.35,0.025 L 0.35,0.025 L 0.27,0.33 L 0,0.6 L -0.27,0.33 Z',
          'line': {'color': MUTED, 'width': 1}},
     ]
 
@@ -444,14 +449,26 @@ def _empty_note(layout: dict[str, Any], text: str, x: float, y: float) -> None:
 
 def location_figure(
     rows: pd.DataFrame, batter_side: str, color_by: str, view: str,
-    velo_lim: tuple[float, float] | None,
+    velo_lim: tuple[float, float] | None, hit_indication: bool = False,
 ) -> dict[str, Any]:
-    """Plate-location chart for one pitcher's pitches to `batter_side` ('Left'/'Right')."""
+    """Plate-location chart for one pitcher's pitches to `batter_side` ('Left'/'Right').
+    `hit_indication` draws balls in play as x and swings and misses as *, others as dots
+    (points only; a density view has no per-pitch marks)."""
     layout = _layout('Plate Location Side (ft)', 'Plate Location Height (ft)',
                      LOCATION_XLIM, LOCATION_YLIM, _zone_shapes())
     side_rows = rows[rows['BatterSide'] == batter_side]
+    symbol_col = None
+    if hit_indication:
+        side_rows = side_rows.assign(_symbol=side_rows['PitchCall'].map(_SYMBOL_BY_CALL).fillna('circle'))
+        symbol_col = '_symbol'
+    if hit_indication and batter_side == 'Left':  # one key per pair of maps
+        layout['annotations'].append({
+            'xref': 'paper', 'yref': 'paper', 'x': 0.06, 'y': 0.01, 'xanchor': 'left', 'yanchor': 'bottom',
+            'align': 'left', 'showarrow': False, 'font': {'size': 10},
+            'text': '✕ In play<br>★ Swing and miss<br>● No swing'})
     data = _cloud_traces(side_rows, 'PlateLocSide', 'PlateLocHeight', color_by, view,
-                         PITCH_VELO.with_lim(velo_lim), LOCATION_XLIM, LOCATION_YLIM)
+                         PITCH_VELO.with_lim(velo_lim), LOCATION_XLIM, LOCATION_YLIM,
+                         symbol_col=symbol_col)
     if not data:
         _empty_note(layout, f'No data for {batter_side}-handed batters', 0, 2.5)
     return {'data': data, 'layout': layout}
@@ -489,7 +506,6 @@ def break_figure(
     return {'data': data, 'layout': layout}, arm_angle
 
 
-FLIGHT_COLUMNS = ('x0', 'y0', 'z0', 'vx0', 'vy0', 'vz0', 'ax0', 'ay0', 'az0')
 _PLATE_FRONT_FT = 17 / 12
 _GRAVITY = 32.174
 _TIME_STEPS = 31

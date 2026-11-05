@@ -17,6 +17,8 @@ class ChartPrefs:
     color_by: str = 'pitch_type'
     view: str = 'heatmap'
     show_arrows: bool = True
+    # Pitcher location maps only: the account's hit-indication preference.
+    show_hit_indication: bool = False
     # Pitcher page only: 'movement' (HB vs IVB) or the experimental 'time' (flight path, pitcher's view).
     break_chart: str = 'movement'
     # Flight path only: draw every pitch as a faint line behind each type's average.
@@ -26,7 +28,7 @@ class ChartPrefs:
 
     @classmethod
     def from_request(
-        cls, raw: Any, show_arrows: bool = True,
+        cls, raw: Any, show_arrows: bool = True, show_hit_indication: bool = False,
         allowed_colors: tuple[str, ...] = plotly_charts.COLOR_MODES,
     ) -> 'ChartPrefs':
         """Validate the page's options. Raises ValueError. `allowed_colors` widens the set for
@@ -41,5 +43,5 @@ class ChartPrefs:
                 or break_chart not in ('movement', 'time')
                 or not isinstance(show_pitch_paths, bool) or not isinstance(show_no_spin, bool)):
             raise ValueError('Invalid chart options.')
-        return cls(color_by=color_by, view=view, show_arrows=show_arrows, break_chart=break_chart,
+        return cls(color_by=color_by, view=view, show_arrows=show_arrows, show_hit_indication=show_hit_indication, break_chart=break_chart,
                    show_pitch_paths=show_pitch_paths, show_no_spin=show_no_spin)

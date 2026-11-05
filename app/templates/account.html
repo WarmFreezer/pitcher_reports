@@ -38,47 +38,63 @@
 
             <div style="display: flex; flex-direction: column;">
                 <div class="switch-row">
+                    <span class="switch-text switch-row-title">Default View</span>
                     <label class="switch-field switch-field-subtle" style="margin: 0;">
                         <span class="switch-text switch-label-fixed">Heatmap</span>
                         <input type="checkbox" id="chart-style-toggle" class="switch-input" {% if current_user.chart_style == 'pitch_point' %}checked{% endif %}>
                         <span class="switch-slider switch-slider-subtle"></span>
-                        <span class="switch-text">Scatter</span>
+                        <span class="switch-text switch-label-start">Scatter</span>
                     </label>
                     <span class="hint-icon" tabindex="0">?
                         <span class="hint-tooltip">The view charts start in. Heatmap shows a density once a pitch type has enough pitches to trust one, and individual points below that. Scatter shows points throughout. You can switch views on the report page at any time.</span>
                     </span>
                 </div>
                 <div class="switch-row">
+                    <span class="switch-text switch-row-title">Color By</span>
                     <label class="switch-field switch-field-subtle" style="margin: 0;">
                         <span class="switch-text switch-label-fixed">Pitch Type</span>
                         <input type="checkbox" id="chart-color-toggle" class="switch-input" {% if current_user.chart_color_mode == 'velo' %}checked{% endif %}>
                         <span class="switch-slider switch-slider-subtle"></span>
-                        <span class="switch-text">Velocity</span>
+                        <span class="switch-text switch-label-start">Velocity</span>
                     </label>
                     <span class="hint-icon" tabindex="0">?
                         <span class="hint-tooltip">What the charts are colored by to start. Velocity uses a cool-to-hot scale between the 25th and 75th percentile (pitch velocity; exit velocity on a hitter's spray chart). The catcher page always starts on framing value. You can switch on the report page at any time.</span>
                     </span>
                 </div>
                 <div class="switch-row">
+                    <span class="switch-text switch-row-title">Ink</span>
                     <label class="switch-field switch-field-subtle" style="margin: 0;">
                         <span class="switch-text switch-label-fixed">Full Color</span>
                         <input type="checkbox" id="ink-mode-toggle" class="switch-input" {% if current_user.ink_mode == 'light_ink' %}checked{% endif %}>
                         <span class="switch-slider switch-slider-subtle"></span>
-                        <span class="switch-text">Light Ink</span>
+                        <span class="switch-text switch-label-start">Light Ink</span>
                     </label>
                     <span class="hint-icon" tabindex="0">?
                         <span class="hint-tooltip">Colored headers use more ink/toner when printed. Light ink drops those fills in favor of a plain rule.</span>
                     </span>
                 </div>
                 <div class="switch-row">
+                    <span class="switch-text switch-row-title">Break Arrows</span>
                     <label class="switch-field switch-field-subtle" style="margin: 0;">
-                        <span class="switch-text switch-label-fixed">Show Arrows</span>
+                        <span class="switch-text switch-label-fixed">Show</span>
                         <input type="checkbox" id="break-arrows-toggle" class="switch-input" {% if not current_user.show_break_arrows %}checked{% endif %}>
                         <span class="switch-slider switch-slider-subtle"></span>
-                        <span class="switch-text">Hide Arrows</span>
+                        <span class="switch-text switch-label-start">Hide</span>
                     </label>
                     <span class="hint-icon" tabindex="0">?
                         <span class="hint-tooltip">Controls whether the pitch break map draws the average movement arrow for each pitch type and overall.</span>
+                    </span>
+                </div>
+                <div class="switch-row">
+                    <span class="switch-text switch-row-title">Hit Indication</span>
+                    <label class="switch-field switch-field-subtle" style="margin: 0;">
+                        <span class="switch-text switch-label-fixed">Off</span>
+                        <input type="checkbox" id="hit-indication-toggle" class="switch-input" {% if current_user.show_hit_indication %}checked{% endif %}>
+                        <span class="switch-slider switch-slider-subtle"></span>
+                        <span class="switch-text switch-label-start">On</span>
+                    </label>
+                    <span class="hint-icon" tabindex="0">?
+                        <span class="hint-tooltip">Marks pitch location maps by result: X for balls in play, * for swings and misses, and a regular dot for everything else.</span>
                     </span>
                 </div>
             </div>

@@ -21,8 +21,8 @@ from reportlab.platypus import (
 )
 
 from app.services import ab_chart
-from app.services.custom_report_loader import load_custom_module
 from app.services.velo_scale import velo_scale
+from app.services.custom_report_loader import load_custom_module
 from app.services.pitch_stats import (
     PitcherReportRequest,
     PitcherStatsTable,

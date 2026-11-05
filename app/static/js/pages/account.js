@@ -78,12 +78,13 @@ async function updateReportSettings() {
     const chartColorMode = document.getElementById('chart-color-toggle').checked ? 'velo' : 'pitch_type';
     const inkMode = document.getElementById('ink-mode-toggle').checked ? 'light_ink' : 'full_color';
     const showBreakArrows = !document.getElementById('break-arrows-toggle').checked;
+    const showHitIndication = document.getElementById('hit-indication-toggle').checked;
 
     try {
         const response = await fetch('/api/account/preferences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ chart_style: chartStyle, chart_color_mode: chartColorMode, ink_mode: inkMode, show_break_arrows: showBreakArrows })
+            body: JSON.stringify({ chart_style: chartStyle, chart_color_mode: chartColorMode, ink_mode: inkMode, show_break_arrows: showBreakArrows, show_hit_indication: showHitIndication })
         });
         const data = await response.json();
         if (response.ok) {

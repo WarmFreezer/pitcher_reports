@@ -7,6 +7,7 @@ the raw TrackMan rows -- only what they assemble at the end changed, from a
 dict -> pd.DataFrame -> post-hoc string-formatting to these dataclasses.
 """
 from dataclasses import dataclass
+from typing import Any
 
 import pandas as pd
 
@@ -78,6 +79,16 @@ class PitcherGameReport:
     stats: PitcherStatsTable
 
 
+# Release position, velocity and acceleration (feet, seconds): position = p0 + v0*t + a*t^2/2.
+FLIGHT_COLUMNS = ('x0', 'y0', 'z0', 'vx0', 'vy0', 'vz0', 'ax0', 'ay0', 'az0')
+
+
+def flight_params(row: Any) -> tuple[float, ...] | None:
+    """The trajectory fit from one pitch row (a Series), or None when any part is missing."""
+    values = [pd.to_numeric(row.get(c), errors='coerce') for c in FLIGHT_COLUMNS]
+    return None if any(pd.isna(v) for v in values) else tuple(float(v) for v in values)
+
+
 @dataclass(frozen=True)
 class PitchByPitchPitch:
     """One pitch within an at-bat, for the numbered pitch-by-pitch report."""
@@ -91,6 +102,8 @@ class PitchByPitchPitch:
     # at-bat panel in the PDF (see ab_chart.py).
     plate_loc_side: float | None = None
     plate_loc_height: float | None = None
+    # TrackMan's fitted trajectory (FLIGHT_COLUMNS order), for the full-path panel; None when untracked.
+    flight: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)

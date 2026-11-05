@@ -115,6 +115,11 @@ def update_preferences() -> ResponseReturnValue:
             return jsonify({'error': 'Invalid show break arrows setting.'}), 400
         current_user.show_break_arrows = data['show_break_arrows']
 
+    if 'show_hit_indication' in data:
+        if not isinstance(data['show_hit_indication'], bool):
+            return jsonify({'error': 'Invalid show hit indication setting.'}), 400
+        current_user.show_hit_indication = data['show_hit_indication']
+
     if 'newsletter_opt_in' in data:
         if not isinstance(data['newsletter_opt_in'], bool):
             return jsonify({'error': 'Invalid newsletter setting.'}), 400

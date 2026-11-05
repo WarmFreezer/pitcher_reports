@@ -1,5 +1,5 @@
 from app.db.models import db
-from app.db.models import User
+from app.db.models import SchoolInvite, User
 
 
 def _register_payload(school, **overrides):
@@ -63,6 +63,47 @@ def test_register_rejects_email_outside_school_domain(client, make_school):
     client.post('/register', data=payload, follow_redirects=True)
 
     assert User.query.filter_by(email='jane@some-other-domain.com').first() is None
+
+
+def test_generic_domain_school_blocks_uninvited_signup(client, make_school):
+    school = make_school(admin_email='coach@gmail.com')
+
+    client.post('/register', data=_register_payload(school, email='rando@gmail.com'))
+
+    assert User.query.filter_by(email='rando@gmail.com').first() is None
+
+
+def test_generic_domain_school_allows_admin_and_invited_emails(client, make_school):
+    school = make_school(admin_email='coach@gmail.com')
+    db.session.add(SchoolInvite(school_id=school.id, email='assistant@yahoo.com'))
+    db.session.commit()
+
+    client.post('/register', data=_register_payload(school, email='Coach@gmail.com'))
+    client.post('/register', data=_register_payload(school, email='Assistant@yahoo.com'))
+
+    assert User.query.filter_by(email='Coach@gmail.com').one().role == 'admin'
+    assert User.query.filter_by(email='Assistant@yahoo.com').one().role == 'member'
+    assert SchoolInvite.query.count() == 0  # consumed
+
+
+def test_invite_endpoint_rejects_non_admin(client, make_school, make_user, login_as):
+    school = make_school(admin_email='coach@gmail.com')
+    login_as(client, make_user(school, email='m@gmail.com'))
+
+    assert client.post('/api/subscription/invites', json={'email': 'x@gmail.com'}).status_code == 403
+
+
+def test_invite_endpoint_admin_adds_and_cannot_delete_other_schools_invite(client, make_school, make_user, login_as):
+    school = make_school(admin_email='coach@gmail.com')
+    login_as(client, make_user(school, email='a@gmail.com', role='admin'))
+    other = make_school()
+    foreign = SchoolInvite(school_id=other.id, email='y@gmail.com')
+    db.session.add(foreign)
+    db.session.commit()
+
+    assert client.post('/api/subscription/invites', json={'email': 'x@gmail.com'}).status_code == 200
+    assert SchoolInvite.query.filter_by(school_id=school.id, email='x@gmail.com').count() == 1
+    assert client.delete(f'/api/subscription/invites/{foreign.id}').status_code == 404
 
 
 def test_login_success_redirects_to_dashboard(client, make_school, make_user, login_as):

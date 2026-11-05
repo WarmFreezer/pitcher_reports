@@ -24,7 +24,7 @@ from app.services.hitter_stats import (
     HitterPitchByPitchAtBat,
     HitterPitchByPitchReport,
 )
-from app.services.pitch_stats import CustomStat, CustomStatsTable, CustomPitchTypeStatsTable, PitchByPitchPitch
+from app.services.pitch_stats import CustomStat, CustomStatsTable, CustomPitchTypeStatsTable, PitchByPitchPitch, FLIGHT_COLUMNS, flight_params
 from app.services.report_theme import (
     format_result,
     in_zone,
@@ -179,7 +179,7 @@ def build_pitch_by_pitch_report(source: pd.DataFrame, batter_id: str | int, date
         table = rows.reindex(columns=_AB_KEY_COLUMNS + [
             'Pitcher', 'PitcherThrows', 'PitchofPA', 'TaggedPitchType', 'RelSpeed',
             'Balls', 'Strikes', 'PitchCall', 'PlayResult', 'KorBB',
-            'PlateLocSide', 'PlateLocHeight',
+            'PlateLocSide', 'PlateLocHeight', *FLIGHT_COLUMNS,
         ])
         table = table.dropna(subset=_AB_KEY_COLUMNS)
         table = table.sort_values(['Inning', 'PAofInning', 'PitchofPA'], kind='stable')
@@ -210,6 +210,7 @@ def build_pitch_by_pitch_report(source: pd.DataFrame, batter_id: str | int, date
                     result=format_result(str(pitch['PitchCall'])) if pd.notna(pitch['PitchCall']) else '',
                     plate_loc_side=float(pitch['PlateLocSide']) if pd.notna(pitch['PlateLocSide']) else None,
                     plate_loc_height=float(pitch['PlateLocHeight']) if pd.notna(pitch['PlateLocHeight']) else None,
+                    flight=flight_params(pitch),
                 )
                 for i, (_, pitch) in enumerate(pitches_df.iterrows(), start=1)
             ]

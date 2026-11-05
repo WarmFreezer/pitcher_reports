@@ -96,6 +96,7 @@ def chart_prefs(
         merged['color_by'] = default_color
     merged.update({k: params[k] for k in ('view', 'color_by', 'break_chart', 'show_pitch_paths', 'show_no_spin') if k in params})
     return ChartPrefs.from_request(merged, show_arrows=current_user.show_break_arrows,
+                                   show_hit_indication=current_user.show_hit_indication,
                                    allowed_colors=allowed_colors)
 
 

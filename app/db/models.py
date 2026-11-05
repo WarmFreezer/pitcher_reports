@@ -67,6 +67,17 @@ class TierThreeRequest(BaseModel):
     created_at: Mapped[datetime | None] = mapped_column(default=datetime.now)
 
 
+class SchoolInvite(BaseModel):
+    """An admin's pre-approval for one email to sign up to a school whose admin uses a
+    generic mailbox (gmail etc.), where a domain match can't vouch for anyone."""
+    __tablename__ = 'school_invites'
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    school_id: Mapped[int] = mapped_column(db.ForeignKey('schools.id'))
+    email: Mapped[str] = mapped_column(db.String(120), unique=True)  # stored lowercase
+    created_at: Mapped[datetime | None] = mapped_column(default=datetime.now)
+
+
 class User(UserMixin, BaseModel):
     """A login for a school — students/coaches viewing reports, or the school admin."""
     __tablename__ = 'users'
@@ -106,6 +117,8 @@ class User(UserMixin, BaseModel):
     # Whether the pitch break map draws the per-pitch-type/overall average movement
     # vectors (report.pitch_break_map's ax.quiver calls) or just the KDE/scatter cloud.
     show_break_arrows: Mapped[bool] = mapped_column(default=True)
+    # Pitch location maps mark balls in play (x) and swings and misses (*); other pitches stay dots.
+    show_hit_indication: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime | None] = mapped_column(default=db.func.current_timestamp())
 
 

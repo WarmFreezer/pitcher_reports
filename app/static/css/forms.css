@@ -264,3 +264,14 @@ input:-webkit-autofill:active {
 .dropdown-option:hover {
     background-color: var(--bg-hover);
 }
+
+/* Settings rows: title on the left, switch (fixed-width value labels) pushed right of it. */
+.switch-row-title {
+    flex: 1;
+}
+
+.switch-label-start {
+    display: inline-block;
+    width: 90px;
+    text-align: left;
+}

@@ -4,7 +4,7 @@ from flask import Blueprint, request, render_template, redirect, url_for, flash,
 from flask.typing import ResponseReturnValue
 from flask_login import login_user, logout_user, login_required, current_user
 
-from app.db.models import db, User, School, TierThreeRequest
+from app.db.models import db, User, School, SchoolInvite, TierThreeRequest
 from app.services.auth import Auth, bcrypt
 from app.services.notifications import notify_tier3_interest, send_password_reset_email, send_verification_email
 
@@ -20,6 +20,18 @@ TIER_PRICE_IDS = {
     2: os.environ.get('STRIPE_TIER_2_PRICE_ID', ''),
     3: os.environ.get('STRIPE_TIER_3_PRICE_ID', ''),
 }
+
+# shortcut: hand-picked list of the big free providers, extend when a new one shows up in signups.
+GENERIC_EMAIL_DOMAINS = {
+    'gmail.com', 'googlemail.com', 'yahoo.com', 'ymail.com', 'outlook.com', 'hotmail.com',
+    'live.com', 'msn.com', 'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com',
+    'gmx.com', 'mail.com', 'zoho.com',
+}
+
+
+def is_generic_domain(email: str) -> bool:
+    """Whether the email is on a free/shared mailbox domain."""
+    return email.lower().rsplit('@', 1)[-1] in GENERIC_EMAIL_DOMAINS
 
 
 @auth_bp.route('/register', methods=['GET', 'POST'])
@@ -50,13 +62,21 @@ def register() -> ResponseReturnValue:
             flash('Organization not found. Please enter a valid organization.', 'danger')
             return redirect(url_for('auth.register'))
 
-        school_domain = school.admin_email.split('@')[-1]
-        if not email.endswith(f"@{school_domain}"):
+        is_admin_email = email.lower() == school.admin_email.lower()
+        invite = SchoolInvite.query.filter_by(school_id=school.id, email=email.lower()).first()
+        if is_generic_domain(school.admin_email):
+            # A shared mailbox domain vouches for nobody, so only the admin and their invitees get in
+            if not (is_admin_email or invite):
+                flash('This organization is invite-only. Ask your admin to invite your email.', 'danger')
+                return redirect(url_for('auth.register'))
+        elif email.lower().split('@')[-1] != school.admin_email.lower().split('@')[-1]:
             flash('Email does not match organization domain. Please use a valid organization email.', 'danger')
             return redirect(url_for('auth.register'))
 
         # Grant admin role if email matches the school's designated admin address
-        role = 'admin' if email == school.admin_email else 'member'
+        role = 'admin' if is_admin_email else 'member'
+        if invite:
+            db.session.delete(invite)
 
         new_user = User(
             first_name=first_name,

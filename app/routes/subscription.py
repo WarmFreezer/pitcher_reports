@@ -17,6 +17,7 @@ from app.db.models import db
 from app.db import models as db_models
 from app.services import file_validator
 from app.services.branding_loader import BrandingLoader
+from app.routes.auth import is_generic_domain
 from app.routes.utils import get_active_school, get_active_school_id
 
 subscription_bp = Blueprint('subscription', __name__)
@@ -95,6 +96,8 @@ def subscription_page() -> ResponseReturnValue:
     return render_template(
         'subscription.html', branding=branding, logo_path=logo_path, invoices=invoices,
         masquerading=is_master_acting, active_school=active_school, school_users=users,
+        invites=db_models.SchoolInvite.query.filter_by(school_id=active_school.id).order_by(db_models.SchoolInvite.email).all(),
+        invites_enabled=is_generic_domain(active_school.admin_email),
     )
 
 
@@ -277,6 +280,46 @@ def update_user_role(user_id: int) -> ResponseReturnValue:
         db.session.rollback()
         current_app.logger.error(f"Error updating user role: {e}")
         return jsonify({'error': 'Failed to update role.'}), 500
+
+
+@subscription_bp.route('/api/subscription/invites', methods=['POST'])
+@login_required
+def add_invite() -> ResponseReturnValue:
+    """Pre-approve an email to sign up to a school whose admin uses a generic mailbox. Admin-only."""
+    active_school = get_active_school()
+    has_access, _ = _admin_access(active_school)
+    if not has_access:
+        return jsonify({'error': 'Only an admin can invite members.'}), 403
+    if not is_generic_domain(active_school.admin_email):
+        return jsonify({'error': 'Invites are only needed for organizations on a generic email domain.'}), 400
+
+    email = (request.get_json().get('email') or '').strip().lower()
+    if '@' not in email:
+        return jsonify({'error': 'Invalid email address.'}), 400
+    if db_models.User.query.filter(db.func.lower(db_models.User.email) == email).first():
+        return jsonify({'error': 'That email already has an account.'}), 400
+    if db_models.SchoolInvite.query.filter_by(email=email).first():
+        return jsonify({'error': 'That email is already invited.'}), 400
+
+    db.session.add(db_models.SchoolInvite(school_id=active_school.id, email=email))
+    db.session.commit()
+    return jsonify({'message': 'Invite added. They can now create an account.'}), 200
+
+
+@subscription_bp.route('/api/subscription/invites/<int:invite_id>', methods=['DELETE'])
+@login_required
+def delete_invite(invite_id: int) -> ResponseReturnValue:
+    """Revoke a pending invite. Admin-only, scoped to the active school."""
+    active_school = get_active_school()
+    has_access, _ = _admin_access(active_school)
+    if not has_access:
+        return jsonify({'error': 'Only an admin can manage invites.'}), 403
+    invite = db_models.SchoolInvite.query.filter_by(id=invite_id, school_id=active_school.id).first()
+    if not invite:
+        return jsonify({'error': 'Invite not found.'}), 404
+    db.session.delete(invite)
+    db.session.commit()
+    return jsonify({'message': 'Invite removed.'}), 200
 
 
 # ── Branding PDF preview ─────────────────────────────────────────────────────

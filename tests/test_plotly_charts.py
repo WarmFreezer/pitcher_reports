@@ -46,6 +46,19 @@ def test_velo_limits_need_two_tracked_pitches():
 
 # --- location chart ---------------------------------------------------------
 
+def test_hit_indication_marks_balls_in_play_and_whiffs():
+    rows = _pitches(n_fastball=3, n_slider=0)
+    rows['PitchCall'] = ['InPlay', 'StrikeSwinging', 'BallCalled']
+    rows['BatterSide'] = 'Left'
+
+    fig = pc.location_figure(rows, 'Left', 'pitch_type', 'scatter', None, hit_indication=True)
+
+    assert fig['data'][0]['marker']['symbol'] == ['x', 'star', 'circle']
+    assert 'In play' in fig['layout']['annotations'][0]['text']
+    assert not pc.location_figure(rows.assign(BatterSide='Right'), 'Right', 'pitch_type', 'scatter', None,
+                                  hit_indication=True)['layout']['annotations']
+
+
 def test_scatter_view_draws_one_marker_trace_per_pitch_type():
     fig = pc.location_figure(_pitches(), 'Right', 'pitch_type', 'scatter', None)
 

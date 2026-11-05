@@ -124,6 +124,26 @@
                         </tbody>
                     </table>
                 </div>
+                {% if invites_enabled %}
+                <h3 style="margin-top: 20px;">Invites</h3>
+                <p>Your organization uses a generic email domain, so only invited emails can create an account.</p>
+                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                    <input id="invite-email" type="email" class="bubble bubble-field" placeholder="Email to invite">
+                    <button class="download-btn-small" onclick="addInvite()">Invite</button>
+                </div>
+                {% if invites %}
+                <table class="roster-table" style="margin-top: 12px;">
+                    <tbody>
+                        {% for invite in invites %}
+                        <tr>
+                            <td>{{ invite.email }} (pending)</td>
+                            <td><button class="download-btn-small" onclick="deleteInvite({{ invite.id }})">Remove</button></td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% endif %}
+                {% endif %}
             </div>
         </div>
 
