@@ -265,6 +265,13 @@ def test_send_newsletter_filters_limits_and_resumes(app, make_school, make_user,
         r2 = runner.invoke(args=['send-newsletter', 'c1', 'Subj', path, '--limit', '1'])
         r3 = runner.invoke(args=['send-newsletter', 'c1', 'Subj', path, '--limit', '1'])
     assert sent == [opted[0].email, opted[1].email]
+
+    sent.clear()
+    with runner.isolated_filesystem():
+        open(path, 'w').write('<p>hi</p>')
+        r4 = runner.invoke(args=['send-newsletter', 'c2', 'Subj', path, '--dry-run'])
+    assert sent == ['thomas@stat-line.app'] and 'Test copy' in r4.output
+    assert all(u.newsletter_last_sent != 'c2' for u in opted)
     assert '1 remaining' in r1.output and '0 remaining' in r2.output and 'Sent 0/0' in r3.output
 
 
@@ -321,3 +328,17 @@ def test_password_reset_expired_code_and_resend_throttle(client, make_school, ma
     user.reset_code_expires = datetime.now() - timedelta(seconds=1)
     db.session.commit()
     assert Auth.finish_password_reset(user.email, codes[0], 'NewPass1234!') is False
+
+
+def test_newsletter_email_wraps_the_post_in_the_branded_shell(app, make_school, make_user, monkeypatch):
+    sent = []
+    monkeypatch.setattr('app.services.notifications.send_email',
+                        lambda to, subject, html, headers=None: sent.append((html, headers)) or True)
+    monkeypatch.setenv('NEWSLETTER_ADDRESS', '1 Test St')
+    from app.services.notifications import send_newsletter_email
+
+    assert send_newsletter_email('a@b.com', 'Subj', '<p>the post</p>')
+
+    html, headers = sent[0]
+    assert '<p>the post</p>' in html and '1 Test St' in html and 'Unsubscribe' in html
+    assert 'Stat<span' in html and headers['List-Unsubscribe'].strip('<>') in html

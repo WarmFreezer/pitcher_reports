@@ -61,13 +61,44 @@ def send_password_reset_email(user: User, code: str) -> bool:
     return send_email(user.email, 'Your Stat Line password reset code', html)
 
 
-def send_newsletter_email(user: User, subject: str, html: str) -> bool:
-    """Send one newsletter with the user's own one-click unsubscribe link (footer + RFC 8058 headers)."""
+# Brand colors from static/css/base.css. Email clients ignore <style> blocks and CSS variables, so the
+# shell is a 600px table with inline styles only, and pins a light scheme so dark-mode clients
+# don't invert the posts' own text colors.
+NAVY, GOLD = '#0B1F3A', '#E8B84B'
+
+
+def _newsletter_shell(body: str, unsub: str, address: str) -> str:
+    """The post's HTML (the same file the News page shows) inside a branded email layout with the
+    unsubscribe footer."""
+    return (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light only">'
+        '</head>'
+        '<body style="margin:0;padding:0;background:#f0eeea;">'
+        '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f0eeea;">'
+        '<tr><td align="center" style="padding:24px 12px;">'
+        '<table role="presentation" width="600" cellpadding="0" cellspacing="0" '
+        'style="width:100%;max-width:600px;background:#ffffff;border-radius:6px;overflow:hidden;">'
+        f'<tr><td style="background:{NAVY};padding:20px 28px;border-bottom:4px solid {GOLD};'
+        'font-family:Georgia,serif;font-size:24px;font-weight:bold;letter-spacing:1px;color:#f5f2ed;">'
+        f'Stat<span style="color:{GOLD};">_</span>Line</td></tr>'
+        '<tr><td style="padding:28px;font-family:Arial,Helvetica,sans-serif;color:#1a1a1a;">'
+        f'{body}</td></tr>'
+        '<tr><td style="padding:18px 28px;background:#f7f5f1;border-top:1px solid #e3e0da;'
+        'font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#666666;">'
+        f'You are receiving this because you opted in to Stat_Line updates. <a href="{unsub}" style="color:#666666;">Unsubscribe</a>'
+        f'<br>{address}</td></tr>'
+        '</table></td></tr></table></body></html>'
+    )
+
+
+def send_newsletter_email(email: str, subject: str, html: str) -> bool:
+    """Send one newsletter with the recipient's own one-click unsubscribe link (footer + RFC 8058 headers)."""
     base = current_app.config.get('APP_BASE_URL') or ''
-    unsub = f"{base}/unsubscribe/{Auth.unsubscribe_token(user.email)}"
-    footer = (f'<hr><p style="font-size:12px;color:#666">You are receiving this because you opted in. '
-              f'<a href="{unsub}">Unsubscribe</a><br>{os.environ.get("NEWSLETTER_ADDRESS", "")}</p>')
-    return send_email(user.email, subject, html + footer, headers={
+    unsub = f"{base}/unsubscribe/{Auth.unsubscribe_token(email)}"
+    body = _newsletter_shell(html, unsub, os.environ.get('NEWSLETTER_ADDRESS', ''))
+    return send_email(email, subject, body, headers={
         'List-Unsubscribe': f'<{unsub}>',
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
     })

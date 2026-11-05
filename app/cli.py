@@ -165,12 +165,14 @@ def register_cli_commands(app: Flask) -> None:
         Auth.create_user(email, password, first_name, last_name, school.id, role)
         print(f"User '{email}' created successfully with role '{role}'.")
 
+    DRY_RUN_ADDRESS = 'thomas@stat-line.app'
+
     @app.cli.command("send-newsletter")
     @click.argument("campaign_id")
     @click.argument("subject")
     @click.argument("html_file", type=click.Path(exists=True, dir_okay=False))
     @click.option("--limit", default=50, show_default=True, help="Max emails this run (Resend's free tier caps daily sends).")
-    @click.option("--dry-run", is_flag=True, help="Show who would be emailed; send nothing.")
+    @click.option("--dry-run", is_flag=True, help="Send only a test copy to DRY_RUN_ADDRESS, and report who would be emailed; nobody else is mailed.")
     @with_appcontext
     def send_newsletter(campaign_id: str, subject: str, html_file: str, limit: int, dry_run: bool) -> None:
         """Send a newsletter to opted-in, verified users, at most --limit per run.
@@ -190,14 +192,16 @@ def register_cli_commands(app: Flask) -> None:
         )
         total = pending.count()
         batch = pending.order_by(User.id).limit(limit).all()
-        if dry_run:
-            click.echo(f"Would send to {len(batch)} of {total} pending recipients.")
-            return
         with open(html_file, encoding='utf-8') as f:
             html = f.read()
+        if dry_run:
+            ok = send_newsletter_email(DRY_RUN_ADDRESS, subject, html)
+            click.echo(f"Test copy to {DRY_RUN_ADDRESS}: {'sent' if ok else 'FAILED'}. "
+                       f"Would send to {len(batch)} of {total} pending recipients.")
+            return
         sent = 0
         for user in batch:
-            if send_newsletter_email(user, subject, html):
+            if send_newsletter_email(user.email, subject, html):
                 user.newsletter_last_sent = campaign_id
                 models.db.session.commit()
                 sent += 1

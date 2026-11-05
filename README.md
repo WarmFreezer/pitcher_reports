@@ -139,7 +139,7 @@ STRIPE_WHSEC=whsec_...
 Put each update in `app/news/YYYY-MM-DD-slug.html` (start it with an `<h1>` for the title). It appears on `/news` after a deploy, and the same file is the newsletter body:
 
 ```
-flask --app app.main send-newsletter 2026-10-15-slug "Subject" app/news/2026-10-15-slug.html [--limit 50] [--dry-run]
+flask --app app.main send-newsletter 2026-10-15-slug "Subject" app/news/2026-10-15-slug.html [--limit 50] [--dry-run]   # --dry-run mails only a test copy to thomas@stat-line.app
 ```
 
 Run the test suite with `pytest`.
