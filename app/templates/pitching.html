@@ -25,7 +25,7 @@
             <div style="display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;">
                 <div>
                     <h2>Pitching Reports</h2>
-                    <p>Choose a time frame, then pick the games to generate.</p>
+                    <p>Pick games and pitchers, then generate.</p>
                 </div>
                 <label class="switch-field">
                     <span class="switch-text">Own Team</span>
@@ -35,27 +35,44 @@
                 </label>
             </div>
 
-            <div class="filter-row">
-                <div class="filter-field">
-                    <label for="startDate">From</label>
-                    <input type="date" id="startDate">
-                </div>
-                <div class="filter-field">
-                    <label for="endDate">To</label>
-                    <input type="date" id="endDate">
-                </div>
-                <p id="archiveInfo" class="filter-note"></p>
+            <div class="card-tabs filter-tabs">
+                <button type="button" class="card-tab active" data-panel="games" onclick="selectFilterTab(this)">Games <span id="gameTabCount"></span></button>
+                <button type="button" class="card-tab" data-panel="players" onclick="selectFilterTab(this)">Pitchers <span id="playerTabCount"></span></button>
             </div>
 
-            <div class="selection-panel">
+            <div class="selection-panel" data-filter-panel="games">
+                <div class="filter-row">
+                    <div class="filter-field">
+                        <label for="startDate">From</label>
+                        <input type="date" id="startDate">
+                    </div>
+                    <div class="filter-field">
+                        <label for="endDate">To</label>
+                        <input type="date" id="endDate">
+                    </div>
+                    <p id="archiveInfo" class="filter-note"></p>
+                </div>
                 <div class="selection-panel-head">
                     <p class="graph-subtitle" style="margin: 0;">Games in range</p>
                     <div class="selection-actions">
-                        <button type="button" class="link-btn" onclick="setAllGames(true)">Select all</button>
-                        <button type="button" class="link-btn" onclick="setAllGames(false)">Clear</button>
+                        <button type="button" class="link-btn" onclick="picker.setAllGames(true)">Select all</button>
+                        <button type="button" class="link-btn" onclick="picker.setAllGames(false)">Clear</button>
                     </div>
                 </div>
                 <div id="gameList" class="checkbox-grid checkbox-grid-wide">
+                    <p class="filter-note">Loading…</p>
+                </div>
+            </div>
+
+            <div class="selection-panel" data-filter-panel="players" hidden>
+                <div class="selection-panel-head">
+                    <p class="graph-subtitle" style="margin: 0;">Pitchers in the selected games</p>
+                    <div class="selection-actions">
+                        <button type="button" class="link-btn" onclick="picker.setAllPlayers(true)">Select all</button>
+                        <button type="button" class="link-btn" onclick="picker.setAllPlayers(false)">Clear</button>
+                    </div>
+                </div>
+                <div id="playerList" class="checkbox-grid">
                     <p class="filter-note">Loading…</p>
                 </div>
             </div>

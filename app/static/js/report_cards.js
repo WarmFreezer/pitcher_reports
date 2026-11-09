@@ -39,7 +39,7 @@ function pitchTypeLegend(entries) {
     return legend;
 }
 
-// The games filter bar's current values, as the games/report endpoints expect them.
+// The date pickers' and Own/Opponent switch's current values, as the games endpoints expect them.
 function currentFilters() {
     return {
         target: document.getElementById('targetToggle')?.checked ? 'opponent' : 'own',
@@ -61,6 +61,201 @@ function seedDateInputs(bounds) {
     }
     if (start && !start.value) start.value = bounds.first;
     if (end && !end.value) end.value = bounds.last;
+}
+
+// ── Games / players picker ───────────────────────────────────────────────────
+// The two filter tabs every report page shares: "Games" (date range + game checkboxes) and
+// the page's players (built from whichever games are checked). The page's template supplies
+// #startDate, #endDate, #archiveInfo, #gameList, #playerList, #gameTabCount, #playerTabCount
+// and #selectionCount.
+//
+// cfg:
+//   gamesUrl     endpoint returning {games: [... players: [...]], first_date, last_date, game_count}
+//   noun         'pitcher' | 'hitter' | 'catcher'
+//   playerMeta   (player) => the row's right-hand note
+//   keepPlayer   (player) => whether to list them at all (hitters need a batted ball)
+
+function selectFilterTab(tab) {
+    const bar = tab.closest('.card-tabs');
+    bar.querySelectorAll('.card-tab').forEach(t => t.classList.toggle('active', t === tab));
+    bar.parentElement.querySelectorAll('[data-filter-panel]').forEach(p => {
+        p.hidden = p.dataset.filterPanel !== tab.dataset.panel;
+    });
+}
+
+function formatDate(iso) {
+    const [y, m, d] = (iso || '').split('-');
+    return y ? `${m}/${d}/${y}` : iso;
+}
+
+// textContent, not innerHTML: names come straight from uploaded game files.
+function checkboxRow(className, value, checked, label, meta, badge) {
+    const row = document.createElement('label');
+    row.className = 'checkbox-row';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.className = className;
+    box.value = value;
+    box.checked = checked;
+    const text = document.createElement('span');
+    text.className = 'row-label';
+    text.textContent = label;
+    row.append(box, text);
+    if (badge) {
+        const b = document.createElement('span');
+        b.className = 'row-badge';
+        b.textContent = badge;
+        row.append(b);
+    }
+    const note = document.createElement('span');
+    note.className = 'row-meta';
+    note.textContent = meta;
+    row.append(note);
+    return row;
+}
+
+function filterNote(text) {
+    const p = document.createElement('p');
+    p.className = 'filter-note';
+    p.textContent = text;
+    return p;
+}
+
+function createSelectionPicker({ gamesUrl, noun, playerMeta = p => `${p.games}G`, keepPlayer = () => true }) {
+    const $ = id => document.getElementById(id);
+    // Kept as what the user *cleared*, so a reload (new dates, other side) leaves everything
+    // new checked but doesn't re-check what they turned off.
+    const uncheckedGames = new Set();
+    const uncheckedPlayers = new Set();
+    let games = [];
+    let reloadTimer = null;
+    let loadToken = 0;
+
+    const checked = cls => Array.from(document.querySelectorAll(`.${cls}:checked`)).map(b => b.value);
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+    function updateCount() {
+        const nGames = checked('game-check').length;
+        const nPlayers = checked('player-check').length;
+        $('gameTabCount').textContent = `(${nGames}/${games.length})`;
+        $('playerTabCount').textContent = `(${nPlayers}/${document.querySelectorAll('.player-check').length})`;
+        $('selectionCount').textContent = nGames && nPlayers
+            ? `${plural(nGames, 'game')} · ${plural(nPlayers, noun)} selected`
+            : `No ${nGames ? noun + 's' : 'games'} selected`;
+    }
+
+    function renderPlayers() {
+        const byId = new Map();
+        for (const g of games) {
+            if (uncheckedGames.has(g.content_hash)) continue;
+            for (const p of g.players || []) {
+                const entry = byId.get(p.id) ?? { id: p.id, name: p.name, games: 0, batted_balls: 0 };
+                entry.games += 1;
+                entry.batted_balls += p.batted_balls || 0;
+                byId.set(p.id, entry);
+            }
+        }
+        const players = [...byId.values()].filter(keepPlayer).sort((a, b) => a.name.localeCompare(b.name));
+        const list = $('playerList');
+        list.replaceChildren(...(players.length
+            ? players.map(p => checkboxRow('player-check', p.id, !uncheckedPlayers.has(p.id), p.name, playerMeta(p)))
+            : [filterNote(`No ${noun}s in the selected games.`)]));
+        updateCount();
+    }
+
+    function renderGames() {
+        const list = $('gameList');
+        list.replaceChildren(...(games.length
+            ? games.map(g => checkboxRow('game-check', g.content_hash, !uncheckedGames.has(g.content_hash),
+                `${formatDate(g.date)}  ${g.label}`, `${g.pitcher_count} P · ${g.batter_count} B`,
+                g.practice ? 'Practice' : ''))
+            : [filterNote('No games in this range.')]));
+        renderPlayers();
+    }
+
+    async function load({ seedDates = false } = {}) {
+        const filters = currentFilters();
+        const params = new URLSearchParams({ target: filters.target });
+        if (!seedDates) {
+            if (filters.start_date) params.set('start_date', filters.start_date);
+            if (filters.end_date) params.set('end_date', filters.end_date);
+        }
+        // Keep the current lists on screen, dimmed, instead of swapping in a "Loading…" line:
+        // the swap collapsed the panel and grew it back, which read as a flash.
+        const token = ++loadToken;
+        const lists = [$('gameList'), $('playerList')];
+        lists.forEach(list => list.classList.add('is-loading'));
+
+        try {
+            const response = await fetch(`${gamesUrl}?${params.toString()}`);
+            if (!response.ok) throw new Error('Could not load games');
+            const data = await response.json();
+            if (token !== loadToken) return;   // a newer toggle/date change superseded this one
+
+            // The first call carries no dates, purely to learn the archive's bounds so the
+            // pickers can be seeded before the real, range-filtered fetch.
+            if (seedDates) {
+                seedDateInputs({ first: data.first_date, last: data.last_date });
+                $('archiveInfo').textContent = data.game_count
+                    ? `${plural(data.game_count, 'game')} saved, ${data.first_date} through ${data.last_date}.`
+                    : 'No games saved yet. Upload a game file and save it to build your archive.';
+                if (data.game_count) return load();
+            }
+            games = data.games || [];
+        } catch (error) {
+            if (token !== loadToken) return;
+            console.error('Error loading games:', error);
+            toast('Could not load games.', 'error');
+            games = [];
+            $('gameList').replaceChildren(filterNote('Unavailable.'));
+            renderPlayers();
+            return;
+        } finally {
+            if (token === loadToken) lists.forEach(list => list.classList.remove('is-loading'));
+        }
+        renderGames();
+    }
+
+    function setAll(cls, set, on) {
+        document.querySelectorAll(`.${cls}`).forEach(box => {
+            box.checked = on;
+            if (on) set.delete(box.value); else set.add(box.value);
+        });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        $('gameList').addEventListener('change', (event) => {
+            const box = event.target;
+            if (box.checked) uncheckedGames.delete(box.value); else uncheckedGames.add(box.value);
+            renderPlayers();
+        });
+        $('playerList').addEventListener('change', (event) => {
+            const box = event.target;
+            if (box.checked) uncheckedPlayers.delete(box.value); else uncheckedPlayers.add(box.value);
+            updateCount();
+        });
+        $('targetToggle')?.addEventListener('change', () => load());
+        for (const id of ['startDate', 'endDate']) {
+            $(id)?.addEventListener('change', () => {
+                clearTimeout(reloadTimer);
+                reloadTimer = setTimeout(() => load(), 150);
+            });
+        }
+        load({ seedDates: true });
+    });
+
+    return {
+        setAllGames(on) { setAll('game-check', uncheckedGames, on); renderPlayers(); },
+        setAllPlayers(on) { setAll('player-check', uncheckedPlayers, on); updateCount(); },
+        // What a report request is built from.
+        selection() {
+            return {
+                content_hashes: checked('game-check'),
+                ids: checked('player-check'),
+                target: currentFilters().target,
+            };
+        },
+    };
 }
 
 // Runs `worker` over `items`, at most `limit` at a time.

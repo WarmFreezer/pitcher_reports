@@ -5,15 +5,16 @@ import shutil
 import tempfile
 import time
 from datetime import datetime
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
-from flask import current_app, request, session
+from flask import current_app, jsonify, request, session
+from flask.typing import ResponseReturnValue
 from flask_login import current_user
 
 from app.db.models import School, db
-from app.services import plotly_charts
+from app.services import game_archive, plotly_charts
 from app.services.chart_prefs import ChartPrefs
 from app.services.pitch_filters import PitchFilters
 
@@ -160,3 +161,90 @@ def display_date(iso_date: str | None) -> str:
         return datetime.strptime(iso_date or '', DATE_FORMAT).strftime('%m/%d/%Y')
     except (ValueError, TypeError):
         return iso_date or ''
+
+
+# -- report pages: which games a request covers ---------------------------------------------
+
+def _date_window(params: Mapping[str, Any], games_dir: str) -> tuple[str | None, str | None]:
+    """The requested start/end dates, defaulting to the archive's bounds, in order."""
+    earliest, latest = game_archive.date_bounds(games_dir)
+    start_date = parse_date(params.get('start_date'), earliest)
+    end_date = parse_date(params.get('end_date'), latest)
+    if start_date and end_date and start_date > end_date:
+        start_date, end_date = end_date, start_date
+    return start_date, end_date
+
+
+def games_listing(role: str) -> ResponseReturnValue:
+    """
+    A report page's game list: archived games in the requested date range, each carrying the
+    `role` players ('pitchers' | 'batters' | 'catchers') on the requested side, which the page's
+    player tab is built from.
+
+    Called with no dates on first load to learn the archive's bounds, so an empty archive has to
+    answer cleanly rather than erroring.
+    """
+    games_dir = get_school_games_directory()
+    earliest, latest = game_archive.date_bounds(games_dir)
+    start_date, end_date = _date_window(request.args, games_dir)
+    games = game_archive.list_games(
+        games_dir, current_user.school.trackman_id,
+        start_date=start_date, end_date=end_date,
+        include_practice=request.args.get('include_practice', '1') != '0',
+        role=role, target=request.args.get('target', 'own'),
+    )
+    return jsonify({
+        'games': games,
+        'first_date': earliest,
+        'last_date': latest,
+        'game_count': len(game_archive.read_manifest(games_dir)),
+    })
+
+
+def selected_games(params: Mapping[str, Any]) -> tuple[str | None, list[dict[str, Any]] | None, ResponseReturnValue | None]:
+    """
+    Resolve the requested content hashes against this school's own archive.
+
+    Returns (games_dir, [game rows], error_response). Anything not in this school's archive
+    resolves to nothing and comes back 404 rather than 403, so a probe cannot distinguish
+    "not yours" from "does not exist".
+    """
+    hashes = params.get('content_hashes') or []
+    if not hashes:
+        return None, None, (jsonify({'error': 'No games selected.'}), 400)
+    if not isinstance(hashes, list):
+        return None, None, (jsonify({'error': 'Invalid request.'}), 400)
+
+    games_dir = get_school_games_directory()
+    available = {
+        g['content_hash']: g
+        for g in game_archive.list_games(games_dir, current_user.school.trackman_id)
+    }
+
+    selected = [available[h] for h in hashes if h in available]
+    if len(selected) != len(hashes):
+        return None, None, (jsonify({'error': 'Game not found'}), 404)
+
+    return games_dir, selected, None
+
+
+def resolve_games(params: Mapping[str, Any]) -> tuple[str | None, list[dict[str, Any]] | None, ResponseReturnValue | None]:
+    """
+    The games a batting/catching request covers: the ones it names in `content_hashes` when
+    given (see selected_games), else every game in its start_date..end_date window (the whole
+    archive by default). Never empty on success.
+    """
+    if 'content_hashes' in params:
+        return selected_games(params)
+
+    games_dir = get_school_games_directory()
+    start_date, end_date = _date_window(params, games_dir)
+    if start_date is None:
+        return None, None, (jsonify({
+            'error': 'No games have been saved yet. Upload a game and choose Save Game first.'
+        }), 400)
+    games = game_archive.list_games(
+        games_dir, current_user.school.trackman_id, start_date=start_date, end_date=end_date)
+    if not games:
+        return None, None, (jsonify({'error': 'No data in the selected date range.'}), 404)
+    return games_dir, games, None

@@ -23,9 +23,9 @@ from app.services.pitch_stats import PitcherReportRequest, PitchByPitchReport
 from app.services.chart_prefs import ChartPrefs
 from app.services.report_lab_generator import PDF_Generator, merge_pdfs
 from app.routes.utils import (
-    MAX_EXPORT_BYTES, parse_date as _parse_date, display_date as _display_date,
+    MAX_EXPORT_BYTES, display_date as _display_date,
     chart_prefs, charts_enabled, export_workdir, filters_from_args, flash_toast,
-    get_school_directories, get_school_games_directory,
+    games_listing, get_school_directories, selected_games,
 )
 
 pitching_bp = Blueprint('pitching', __name__)
@@ -37,31 +37,6 @@ def calculate_age(birthdate: date | None) -> int | None:
         return None
     today = datetime.today()
     return today.year - birthdate.year - ((today.month, today.day) < (birthdate.month, birthdate.day))
-
-
-def _selected_games(params: dict[str, Any]) -> tuple[str | None, list[dict[str, Any]] | None, ResponseReturnValue | None]:
-    """
-    Resolve the requested content hashes against this school's own archive.
-
-    Returns (games_dir, [game rows], error_response). Anything not in this
-    school's archive resolves to nothing and comes back 404 rather than 403, so
-    a probe cannot distinguish "not yours" from "does not exist".
-    """
-    hashes = params.get('content_hashes') or []
-    if not hashes:
-        return None, None, (jsonify({'error': 'No games selected.'}), 400)
-
-    games_dir = get_school_games_directory()
-    available = {
-        g['content_hash']: g
-        for g in game_archive.list_games(games_dir, current_user.school.trackman_id)
-    }
-
-    selected = [available[h] for h in hashes if h in available]
-    if len(selected) != len(hashes):
-        return None, None, (jsonify({'error': 'Game not found'}), 404)
-
-    return games_dir, selected, None
 
 
 def _pitcher_meta(pitcher_id: int) -> tuple[str, str, int | None]:
@@ -117,34 +92,8 @@ def pitching_page() -> ResponseReturnValue:
 @pitching_bp.route('/api/pitching/games')
 @login_required
 def pitching_games() -> ResponseReturnValue:
-    """
-    Archived games for the checkbox list, narrowed by the date range.
-
-    Called with no dates on first load to learn the archive's bounds, so an empty
-    archive has to answer cleanly rather than erroring.
-    """
-    games_dir = get_school_games_directory()
-    earliest, latest = game_archive.date_bounds(games_dir)
-
-    start_date = _parse_date(request.args.get('start_date'), earliest)
-    end_date = _parse_date(request.args.get('end_date'), latest)
-    if start_date and end_date and start_date > end_date:
-        start_date, end_date = end_date, start_date
-
-    games = game_archive.list_games(
-        games_dir,
-        current_user.school.trackman_id,
-        start_date=start_date,
-        end_date=end_date,
-        include_practice=request.args.get('include_practice', '1') != '0',
-    )
-
-    return jsonify({
-        'games': games,
-        'first_date': earliest,
-        'last_date': latest,
-        'game_count': len(game_archive.read_manifest(games_dir)),
-    })
+    """Archived games for the Games tab, each with its pitchers for the Pitchers tab."""
+    return games_listing('pitchers')
 
 
 def _team_pitchers(source: pd.DataFrame, target: str) -> pd.DataFrame:
@@ -157,6 +106,21 @@ def _team_pitchers(source: pd.DataFrame, target: str) -> pd.DataFrame:
     if target == 'opponent':
         return source.loc[source['PitcherTeam'] != trackman_id, columns]
     return source.loc[source['PitcherTeam'] == trackman_id, columns]
+
+
+def _wanted_pitchers(raw: Any) -> set[int] | None | bool:
+    """
+    The pitcher ids a request narrows to: None when it names none (every pitcher on the side),
+    False when the list is empty or malformed. Ids outside the selected games simply match
+    nothing -- the games are already this school's own.
+    """
+    if raw is None:
+        return None
+    try:
+        wanted = {int(p) for p in raw}
+    except (TypeError, ValueError):
+        return False
+    return wanted or False
 
 
 def _card_payload(
@@ -226,7 +190,7 @@ def pitching_report() -> ResponseReturnValue:
     the browser renders from those same figures.
     """
     params = request.get_json(silent=True) or {}
-    games_dir, selected, error = _selected_games(params)
+    games_dir, selected, error = selected_games(params)
     if error:
         return error
     assert games_dir is not None and selected is not None
@@ -243,6 +207,11 @@ def pitching_report() -> ResponseReturnValue:
         return jsonify({'error': 'No data in the selected games.'}), 404
 
     matching = _team_pitchers(source, target)
+    wanted = _wanted_pitchers(params.get('pitcher_ids'))
+    if wanted is False:
+        return jsonify({'error': 'No pitchers selected.'}), 400
+    if wanted is not None:
+        matching = matching[matching['PitcherId'].isin(wanted)]
     if matching.empty:
         side = 'opponent' if target == 'opponent' else 'your team'
         return jsonify({'error': f'No pitching data found for {side} in the selected games.'}), 404
@@ -250,6 +219,8 @@ def pitching_report() -> ResponseReturnValue:
     context = _report_context(selected)
     hash_qs = '&'.join(f'content_hash={quote(g["content_hash"])}' for g in selected)
     pitcher_ids = list(matching['PitcherId'].unique())
+    # The bulk pitch-by-pitch download covers the same pitchers as the cards.
+    pitcher_qs = ''.join(f'&pitcher_id={int(pid)}' for pid in pitcher_ids) if wanted is not None else ''
     charts_on = charts_enabled()
     bounds = pitch_filters.velo_bounds(matching)
     pitch_type_options = pitch_filters.pitch_type_options(matching)
@@ -285,7 +256,7 @@ def pitching_report() -> ResponseReturnValue:
         # their own route) -- this just hands the bulk route the same game
         # selection so it can rebuild and merge them itself when clicked.
         pitch_by_pitch_all_url = (
-            f'/api/pitching/pitch-by-pitch/all?target={target}&{hash_qs}' if reports_built else None)
+            f'/api/pitching/pitch-by-pitch/all?target={target}&{hash_qs}{pitcher_qs}' if reports_built else None)
 
         yield json.dumps({
             'type': 'done',
@@ -310,7 +281,7 @@ def pitching_pitcher() -> ResponseReturnValue:
     charts_only=true redraws just the figures (color-by / scatter-heatmap changes).
     """
     params = request.get_json(silent=True) or {}
-    games_dir, selected, error = _selected_games(params)
+    games_dir, selected, error = selected_games(params)
     if error:
         return error
     assert games_dir is not None and selected is not None
@@ -359,7 +330,7 @@ def pitching_export() -> ResponseReturnValue:
         return jsonify({'error': 'Export is too large.'}), 413
 
     params = request.get_json(silent=True) or {}
-    games_dir, selected, error = _selected_games(params)
+    games_dir, selected, error = selected_games(params)
     if error:
         return error
     assert games_dir is not None and selected is not None
@@ -486,7 +457,7 @@ def _pbp_from_args() -> tuple[int, PitchByPitchReport | None, ResponseReturnValu
         'content_hashes': request.args.getlist('content_hash'),
         'target': request.args.get('target', 'own'),
     }
-    games_dir, selected, error = _selected_games(params)
+    games_dir, selected, error = selected_games(params)
     if error:
         return pitcher_id, None, error
     assert games_dir is not None and selected is not None
@@ -565,7 +536,7 @@ def pitching_pitch_by_pitch_all() -> ResponseReturnValue:
         'content_hashes': request.args.getlist('content_hash'),
         'target': request.args.get('target', 'own'),
     }
-    games_dir, selected, error = _selected_games(params)
+    games_dir, selected, error = selected_games(params)
     if error:
         return error
     assert games_dir is not None and selected is not None
@@ -586,6 +557,11 @@ def pitching_pitch_by_pitch_all() -> ResponseReturnValue:
         matching = source.loc[source['PitcherTeam'] != trackman_id, 'PitcherId']
     else:
         matching = source.loc[source['PitcherTeam'] == trackman_id, 'PitcherId']
+    if 'pitcher_id' in request.args:
+        wanted = _wanted_pitchers(request.args.getlist('pitcher_id'))
+        if wanted is False:
+            return jsonify({'error': 'Invalid pitcher ID.'}), 400
+        matching = matching[matching.isin(wanted)]
 
     if matching.empty:
         side = 'opponent' if target == 'opponent' else 'your team'

@@ -143,6 +143,20 @@ def test_report_covers_every_pitcher_on_the_selected_side(archived_games, client
     assert data['games'] == 2
 
 
+def test_pitcher_ids_narrow_the_report_and_the_bulk_pitch_by_pitch(archived_games, client):
+    resp = _report(client, pitcher_ids=['1001'])
+    lines = [json.loads(l) for l in resp.get_data(as_text=True).splitlines() if l.strip()]
+
+    assert [m['pitcher_id'] for m in lines if m['type'] == 'report'] == ['1001']
+    assert 'pitcher_id=1001' in lines[-1]['pitch_by_pitch_all_url']
+
+
+def test_pitcher_ids_from_the_other_dugout_or_none_are_rejected(archived_games, client):
+    assert _report(client, pitcher_ids=['2002']).status_code == 404   # Smith pitches for AWAY
+    assert _report(client, pitcher_ids=[]).status_code == 400
+    assert _report(client, pitcher_ids=['x']).status_code == 400
+
+
 def test_opponent_target_reports_the_other_dugout(archived_games, client):
     data = _report_data(client, target='opponent')
 

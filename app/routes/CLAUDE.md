@@ -15,6 +15,11 @@ All three pages follow one shape, built in-process (no worker pool anywhere):
   school's archive and takes only the filters (validated by `PitchFilters.from_request`) and the
   browser-rendered chart PNGs (validated by `chart_images.save_chart_image`) from the client.
   Each export works in its own `utils.export_workdir` and returns the PDF from memory.
+- Selection: `GET /api/<page>/games` (`utils.games_listing`) lists games in a date range, each
+  with that page's players; the page's Games / players tabs (`createSelectionPicker` in
+  `report_cards.js`) send the ticked `content_hashes` plus player ids. Batting/catching still
+  accept a bare `start_date`/`end_date` window when no `content_hashes` are sent
+  (`utils.resolve_games`); pitching's `pitcher_ids` is optional (absent = whole side).
 - Pitch-by-pitch PDFs are GET links built on request (vector at-bat panels, so they are cheap);
   they carry the filters as a JSON `filters` query param (`utils.filters_from_args`).
 

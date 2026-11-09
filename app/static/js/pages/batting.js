@@ -1,102 +1,14 @@
-// Batting reports: pick a time frame, tick the hitters to build, generate them
+// Batting reports: pick a time frame, tick the games and hitters to build, generate them
 // all at once with a merged PDF alongside the individual ones.
 
 const MIN_SPINNER_MS = 600;
 const SLOW_SELECTION = 10;   // past this many hitters, warn before the wait
 
-let archiveBounds = { first: null, last: null };
-let reloadTimer = null;
-
-document.addEventListener('DOMContentLoaded', async () => {
-    // First call has no dates, purely to learn the archive's bounds so the
-    // pickers can be seeded before the real, range-filtered fetch.
-    await loadHitters({ seedDates: true });
-
-    document.getElementById('targetToggle')?.addEventListener('change', () => loadHitters());
-    for (const id of ['startDate', 'endDate']) {
-        document.getElementById(id)?.addEventListener('change', () => {
-            clearTimeout(reloadTimer);
-            reloadTimer = setTimeout(() => loadHitters(), 150);
-        });
-    }
+const picker = createSelectionPicker({
+    gamesUrl: '/api/batting/games', noun: 'hitter',
+    playerMeta: h => `${h.batted_balls} BB · ${h.games}G`,
+    keepPlayer: h => h.batted_balls > 0,
 });
-
-async function loadHitters({ seedDates = false } = {}) {
-    const list = document.getElementById('hitterList');
-    const info = document.getElementById('archiveInfo');
-    const filters = currentFilters();
-
-    if (list) list.innerHTML = '<p class="filter-note">Loading…</p>';
-
-    const params = new URLSearchParams({ target: filters.target });
-    if (!seedDates) {
-        if (filters.start_date) params.set('start_date', filters.start_date);
-        if (filters.end_date) params.set('end_date', filters.end_date);
-    }
-
-    try {
-        const response = await fetch(`/api/batting/hitters?${params.toString()}`);
-        if (!response.ok) throw new Error('Could not load hitters');
-        const data = await response.json();
-
-        if (seedDates) {
-            archiveBounds = { first: data.first_date, last: data.last_date };
-            seedDateInputs(archiveBounds);
-            if (info) {
-                info.textContent = data.game_count
-                    ? `${data.game_count} game${data.game_count === 1 ? '' : 's'} saved, ${data.first_date} through ${data.last_date}.`
-                    : 'No games saved yet. Upload a game file and choose Save Game to build your archive.';
-            }
-            // Re-fetch now that the pickers carry a real range
-            if (data.game_count) return loadHitters();
-        }
-
-        renderHitterList(data.hitters || []);
-    } catch (error) {
-        console.error('Error loading hitters:', error);
-        toast('Could not load hitters.', 'error');
-        if (list) list.innerHTML = '<p class="filter-note">Unavailable.</p>';
-        updateSelectionCount();
-    }
-}
-
-function renderHitterList(hitters) {
-    const list = document.getElementById('hitterList');
-    if (!list) return;
-
-    if (hitters.length === 0) {
-        list.innerHTML = '<p class="filter-note">No hitters with batted balls in this range.</p>';
-        updateSelectionCount();
-        return;
-    }
-
-    // All checked by default -- generating the whole roster is the common case
-    list.innerHTML = hitters.map(h => `
-        <label class="checkbox-row">
-            <input type="checkbox" class="hitter-check" value="${h.id}" checked
-                   onchange="updateSelectionCount()">
-            <span class="row-label">${h.name}</span>
-            <span class="row-meta">${h.batted_balls} BB · ${h.games}G</span>
-        </label>`).join('');
-
-    updateSelectionCount();
-}
-
-function setAllHitters(checked) {
-    document.querySelectorAll('.hitter-check').forEach(box => { box.checked = checked; });
-    updateSelectionCount();
-}
-
-function selectedHitterIds() {
-    return Array.from(document.querySelectorAll('.hitter-check:checked')).map(box => box.value);
-}
-
-function updateSelectionCount() {
-    const label = document.getElementById('selectionCount');
-    if (!label) return;
-    const n = selectedHitterIds().length;
-    label.textContent = n ? `${n} hitter${n === 1 ? '' : 's'} selected` : 'No hitters selected';
-}
 
 // ── Report generation ────────────────────────────────────────────────────────
 
@@ -115,7 +27,11 @@ const reports = createReportCards({
 const FILTER_BAR_OPTIONS = { veloLabel: 'Pitch velocity', veloColorLabel: 'Exit velocity' };
 
 async function generateBattingReports() {
-    const batterIds = selectedHitterIds();
+    const { content_hashes, ids: batterIds, target } = picker.selection();
+    if (content_hashes.length === 0) {
+        toast('Select at least one game.', 'error');
+        return;
+    }
     if (batterIds.length === 0) {
         toast('Select at least one hitter.', 'error');
         return;
@@ -125,8 +41,8 @@ async function generateBattingReports() {
         toast('This might take a minute…', 'info');
     }
 
-    const filters = currentFilters();
-    const payload = { batter_ids: batterIds, ...filters };
+    const run = { content_hashes, target };
+    const payload = { batter_ids: batterIds, ...run };
 
     const reportOutput = document.querySelector('#report-output');
     const summaryArea = document.getElementById('battingSummary');
@@ -139,7 +55,7 @@ async function generateBattingReports() {
     if (filterArea) { filterArea.hidden = true; filterArea.replaceChildren(); }
     if (button) button.disabled = true;
 
-    reports.start(filters);   // what a single card / the export is built from: the window + side
+    reports.start(run);   // what a single card / the export is built from: the games + side
     updateDownloadLink(false);
 
     let reportCount = 0;

@@ -20,6 +20,7 @@ import json
 import shutil
 import tempfile
 import threading
+from collections.abc import Collection
 from typing import Any
 
 import pandas as pd
@@ -303,6 +304,7 @@ def list_hitters(
     target: str = 'own',
     start_date: str | None = None,
     end_date: str | None = None,
+    content_hashes: Collection[str] | None = None,
     batted_only: bool = False,
 ) -> list[GameEntry]:
     """
@@ -321,6 +323,8 @@ def list_hitters(
         if start_date and date < start_date:
             continue
         if end_date and date > end_date:
+            continue
+        if content_hashes is not None and entry.get('content_hash') not in content_hashes:
             continue
 
         for batter in entry.get('batters', []):
@@ -364,6 +368,7 @@ def list_catchers(
     target: str = 'own',
     start_date: str | None = None,
     end_date: str | None = None,
+    content_hashes: Collection[str] | None = None,
 ) -> list[GameEntry]:
     """
     Distinct catchers in the archive, filtered by team.
@@ -381,6 +386,8 @@ def list_catchers(
         if start_date and date < start_date:
             continue
         if end_date and date > end_date:
+            continue
+        if content_hashes is not None and entry.get('content_hash') not in content_hashes:
             continue
 
         for catcher in entry.get('catchers', []):
@@ -541,11 +548,15 @@ def list_games(
     start_date: str | None = None,
     end_date: str | None = None,
     include_practice: bool = True,
+    role: str | None = None,
+    target: str = 'own',
 ) -> list[GameEntry]:
     """
     List every archived game, optionally filtered by date range.
 
     Returns a list of dicts with keys: file, date, home_team, away_team, practice.
+    With role ('pitchers' | 'batters' | 'catchers'), each game also carries `players`: that
+    role's manifest entries on the `target` side, which a report page's player tab is built from.
     """
     games = []
     for entry in read_manifest(games_dir):
@@ -582,6 +593,11 @@ def list_games(
             'pitcher_count': len(entry.get('pitchers', [])),
             'batter_count': len(entry.get('batters', [])),
         })
+        if role:
+            games[-1]['players'] = [
+                p for p in entry.get(role, [])
+                if (p.get('team') == trackman_id) != (target == 'opponent')
+            ]
     return sorted(games, key=lambda g: g['date'])
 
 

@@ -52,6 +52,11 @@
     background-color: var(--bg-page);
 }
 
+/* Games / players tabs: one panel shows at a time, right under its tab row. */
+.card-tabs.filter-tabs { margin: 16px 0 10px; }   /* two classes: .card-tabs is declared later */
+.selection-panel[data-filter-panel] { margin-top: 0; }
+.selection-panel .filter-row { margin: 0 0 14px; }
+
 .selection-panel-head {
     display: flex;
     align-items: center;
@@ -91,6 +96,17 @@
     gap: 4px 16px;
     max-height: 260px;
     overflow-y: auto;
+}
+
+/* While the lists reload (side switch, new dates) the old rows stay put, dimmed, so the
+   panel keeps its height instead of collapsing and flashing back. */
+.checkbox-grid {
+    transition: opacity 0.2s ease;
+}
+
+.checkbox-grid.is-loading {
+    opacity: 0.45;
+    pointer-events: none;
 }
 
 /* Game rows carry a date, an opponent and two counts -- more than a player name,

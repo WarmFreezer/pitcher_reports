@@ -1,104 +1,10 @@
-// Catching reports: pick a time frame, tick the catchers to build, generate
-// them all at once with a merged PDF alongside the individual ones. Mirrors
-// batting.js's shape (a date-range picker, not the pitching page's per-game
-// checkbox list).
+// Catching reports: pick a time frame, tick the games and catchers to build,
+// generate them all at once with a merged PDF alongside the individual ones.
 
 const MIN_SPINNER_MS = 600;
 const SLOW_SELECTION = 10;   // past this many catchers, warn before the wait
 
-let archiveBounds = { first: null, last: null };
-let reloadTimer = null;
-
-document.addEventListener('DOMContentLoaded', async () => {
-    // First call has no dates, purely to learn the archive's bounds so the
-    // pickers can be seeded before the real, range-filtered fetch.
-    await loadCatchers({ seedDates: true });
-
-    document.getElementById('targetToggle')?.addEventListener('change', () => loadCatchers());
-    for (const id of ['startDate', 'endDate']) {
-        document.getElementById(id)?.addEventListener('change', () => {
-            clearTimeout(reloadTimer);
-            reloadTimer = setTimeout(() => loadCatchers(), 150);
-        });
-    }
-});
-
-async function loadCatchers({ seedDates = false } = {}) {
-    const list = document.getElementById('catcherList');
-    const info = document.getElementById('archiveInfo');
-    const filters = currentFilters();
-
-    if (list) list.innerHTML = '<p class="filter-note">Loading…</p>';
-
-    const params = new URLSearchParams({ target: filters.target });
-    if (!seedDates) {
-        if (filters.start_date) params.set('start_date', filters.start_date);
-        if (filters.end_date) params.set('end_date', filters.end_date);
-    }
-
-    try {
-        const response = await fetch(`/api/catching/catchers?${params.toString()}`);
-        if (!response.ok) throw new Error('Could not load catchers');
-        const data = await response.json();
-
-        if (seedDates) {
-            archiveBounds = { first: data.first_date, last: data.last_date };
-            seedDateInputs(archiveBounds);
-            if (info) {
-                info.textContent = data.game_count
-                    ? `${data.game_count} game${data.game_count === 1 ? '' : 's'} saved, ${data.first_date} through ${data.last_date}.`
-                    : 'No games saved yet. Upload a game file and choose Save Game to build your archive.';
-            }
-            // Re-fetch now that the pickers carry a real range
-            if (data.game_count) return loadCatchers();
-        }
-
-        renderCatcherList(data.catchers || []);
-    } catch (error) {
-        console.error('Error loading catchers:', error);
-        toast('Could not load catchers.', 'error');
-        if (list) list.innerHTML = '<p class="filter-note">Unavailable.</p>';
-        updateSelectionCount();
-    }
-}
-
-function renderCatcherList(catchers) {
-    const list = document.getElementById('catcherList');
-    if (!list) return;
-
-    if (catchers.length === 0) {
-        list.innerHTML = '<p class="filter-note">No catchers in this range.</p>';
-        updateSelectionCount();
-        return;
-    }
-
-    // All checked by default -- generating the whole roster is the common case
-    list.innerHTML = catchers.map(c => `
-        <label class="checkbox-row">
-            <input type="checkbox" class="catcher-check" value="${c.id}" checked
-                   onchange="updateSelectionCount()">
-            <span class="row-label">${c.name}</span>
-            <span class="row-meta">${c.games}G</span>
-        </label>`).join('');
-
-    updateSelectionCount();
-}
-
-function setAllCatchers(checked) {
-    document.querySelectorAll('.catcher-check').forEach(box => { box.checked = checked; });
-    updateSelectionCount();
-}
-
-function selectedCatcherIds() {
-    return Array.from(document.querySelectorAll('.catcher-check:checked')).map(box => box.value);
-}
-
-function updateSelectionCount() {
-    const label = document.getElementById('selectionCount');
-    if (!label) return;
-    const n = selectedCatcherIds().length;
-    label.textContent = n ? `${n} catcher${n === 1 ? '' : 's'} selected` : 'No catchers selected';
-}
+const picker = createSelectionPicker({ gamesUrl: '/api/catching/games', noun: 'catcher' });
 
 // ── Report generation ────────────────────────────────────────────────────────
 
@@ -113,7 +19,11 @@ const reports = createReportCards({
 const FILTER_BAR_OPTIONS = { veloLabel: 'Pitch velocity', veloColorLabel: 'Pitch velocity' };
 
 async function generateCatchingReports() {
-    const catcherIds = selectedCatcherIds();
+    const { content_hashes, ids: catcherIds, target } = picker.selection();
+    if (content_hashes.length === 0) {
+        toast('Select at least one game.', 'error');
+        return;
+    }
     if (catcherIds.length === 0) {
         toast('Select at least one catcher.', 'error');
         return;
@@ -123,8 +33,8 @@ async function generateCatchingReports() {
         toast('This might take a minute…', 'info');
     }
 
-    const filters = currentFilters();
-    const payload = { catcher_ids: catcherIds, ...filters };
+    const run = { content_hashes, target };
+    const payload = { catcher_ids: catcherIds, ...run };
 
     const reportOutput = document.querySelector('#report-output');
     const summaryArea = document.getElementById('catchingSummary');
@@ -137,7 +47,7 @@ async function generateCatchingReports() {
     if (filterArea) { filterArea.hidden = true; filterArea.replaceChildren(); }
     if (button) button.disabled = true;
 
-    reports.start(filters);   // what a single card / the export is built from: the window + side
+    reports.start(run);   // what a single card / the export is built from: the games + side
     updateDownloadLink(false);
 
     let reportCount = 0;

@@ -1,106 +1,10 @@
-// Pitching reports: narrow by date range, tick the games to build, generate every
-// pitcher across the selection with a merged PDF alongside the individual ones.
+// Pitching reports: narrow by date range, tick the games and pitchers to build, generate
+// every chosen pitcher across the selection with a merged PDF alongside the individual ones.
 
 const MIN_SPINNER_MS = 600;
 const SLOW_SELECTION = 4;   // games, not pitchers -- each one carries a full staff
 
-let archiveBounds = { first: null, last: null };
-let reloadTimer = null;
-
-document.addEventListener('DOMContentLoaded', async () => {
-    // First call carries no dates, purely to learn the archive's bounds so the
-    // pickers can be seeded before the real, range-filtered fetch.
-    await loadGames({ seedDates: true });
-
-    for (const id of ['startDate', 'endDate']) {
-        document.getElementById(id)?.addEventListener('change', () => {
-            clearTimeout(reloadTimer);
-            reloadTimer = setTimeout(() => loadGames(), 150);
-        });
-    }
-});
-
-async function loadGames({ seedDates = false } = {}) {
-    const list = document.getElementById('gameList');
-    const info = document.getElementById('archiveInfo');
-    const filters = currentFilters();
-
-    if (list) list.innerHTML = '<p class="filter-note">Loading…</p>';
-
-    const params = new URLSearchParams();
-    if (!seedDates) {
-        if (filters.start_date) params.set('start_date', filters.start_date);
-        if (filters.end_date) params.set('end_date', filters.end_date);
-    }
-
-    try {
-        const response = await fetch(`/api/pitching/games?${params.toString()}`);
-        if (!response.ok) throw new Error('Could not load games');
-        const data = await response.json();
-
-        if (seedDates) {
-            archiveBounds = { first: data.first_date, last: data.last_date };
-            seedDateInputs(archiveBounds);
-            if (info) {
-                info.textContent = data.game_count
-                    ? `${data.game_count} game${data.game_count === 1 ? '' : 's'} saved, ${data.first_date} through ${data.last_date}.`
-                    : 'No games saved yet. Upload a game file and save it to build your archive.';
-            }
-            if (data.game_count) return loadGames();
-        }
-
-        renderGameList(data.games || []);
-    } catch (error) {
-        console.error('Error loading games:', error);
-        toast('Could not load games.', 'error');
-        if (list) list.innerHTML = '<p class="filter-note">Unavailable.</p>';
-        updateSelectionCount();
-    }
-}
-
-function renderGameList(games) {
-    const list = document.getElementById('gameList');
-    if (!list) return;
-
-    if (games.length === 0) {
-        list.innerHTML = '<p class="filter-note">No games in this range.</p>';
-        updateSelectionCount();
-        return;
-    }
-
-    // All checked by default -- generating the selected window is the common case
-    list.innerHTML = games.map(g => `
-        <label class="checkbox-row">
-            <input type="checkbox" class="game-check" value="${g.content_hash}" checked
-                   onchange="updateSelectionCount()">
-            <span class="row-label">${formatDate(g.date)} &nbsp; ${g.label}</span>
-            ${g.practice ? '<span class="row-badge">Practice</span>' : ''}
-            <span class="row-meta">${g.pitcher_count} P · ${g.batter_count} B</span>
-        </label>`).join('');
-
-    updateSelectionCount();
-}
-
-function formatDate(iso) {
-    const [y, m, d] = (iso || '').split('-');
-    return y ? `${m}/${d}/${y}` : iso;
-}
-
-function setAllGames(checked) {
-    document.querySelectorAll('.game-check').forEach(box => { box.checked = checked; });
-    updateSelectionCount();
-}
-
-function selectedGameHashes() {
-    return Array.from(document.querySelectorAll('.game-check:checked')).map(box => box.value);
-}
-
-function updateSelectionCount() {
-    const label = document.getElementById('selectionCount');
-    if (!label) return;
-    const n = selectedGameHashes().length;
-    label.textContent = n ? `${n} game${n === 1 ? '' : 's'} selected` : 'No games selected';
-}
+const picker = createSelectionPicker({ gamesUrl: '/api/pitching/games', noun: 'pitcher' });
 
 // ── Report generation ────────────────────────────────────────────────────────
 
@@ -112,17 +16,21 @@ const reports = createReportCards({
 });
 
 async function generatePitchingReports() {
-    const hashes = selectedGameHashes();
-    if (hashes.length === 0) {
+    const { content_hashes, ids, target } = picker.selection();
+    if (content_hashes.length === 0) {
         toast('Select at least one game.', 'error');
         return;
     }
+    if (ids.length === 0) {
+        toast('Select at least one pitcher.', 'error');
+        return;
+    }
 
-    if (hashes.length > SLOW_SELECTION) {
+    if (content_hashes.length > SLOW_SELECTION) {
         toast('This might take a minute…', 'info');
     }
 
-    const payload = { content_hashes: hashes, target: currentFilters().target };
+    const payload = { content_hashes, target, pitcher_ids: ids };
 
     const reportOutput = document.querySelector('#report-output');
     const summaryArea = document.getElementById('pitchingSummary');
@@ -135,7 +43,7 @@ async function generatePitchingReports() {
     if (filterArea) { filterArea.hidden = true; filterArea.replaceChildren(); }
     if (button) button.disabled = true;
 
-    reports.start(payload);
+    reports.start({ content_hashes, target });
     updateDownloadLink(false);
 
     let reportCount = 0;

@@ -277,6 +277,23 @@ def test_date_range_narrows_to_a_single_game(archived_games, client):
     assert report['summary']['2B'] == '0'
 
 
+def test_content_hashes_select_games_instead_of_the_range(archived_games, client):
+    games = client.get('/api/batting/games?target=own').get_json()['games']
+    first = next(g for g in games if g['date'] == '2026-03-01')
+    assert BATTER_ID in {p['id'] for p in first['players']}
+
+    report = _first_report(_report_data(client, content_hashes=[first['content_hash']]))
+
+    assert report['games'] == 1
+    assert report['summary']['PA'] == '5'
+    assert '2026-03-08' not in report['pitch_by_pitch_url']
+    assert first['content_hash'] in report['pitch_by_pitch_url']
+
+
+def test_unknown_content_hash_is_404(archived_games, client):
+    assert _report(client, content_hashes=['nope']).status_code == 404
+
+
 def test_range_covering_no_games_returns_404_not_500(archived_games, client):
     resp = _report(client, start_date='2026-01-01', end_date='2026-01-31')
 

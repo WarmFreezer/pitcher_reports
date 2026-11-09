@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from datetime import datetime
 from typing import Any
+from urllib.parse import quote
 
 import pandas as pd
 from flask import Blueprint, request, jsonify, render_template, send_file, Response, stream_with_context
@@ -22,7 +23,7 @@ from app.services.report_lab_generator import PDF_Generator, merge_pdfs
 from app.routes.utils import (
     MAX_EXPORT_BYTES, parse_date as _parse_date, display_date as _display_date,
     chart_prefs, charts_enabled, export_workdir, filters_from_args, flash_toast,
-    get_school_directories, get_school_games_directory,
+    games_listing, get_school_directories, get_school_games_directory, resolve_games,
 )
 
 batting_bp = Blueprint('batting', __name__)
@@ -31,32 +32,13 @@ CHART_SLOTS = ('spray_left', 'spray_right')
 MAX_EXPORT_HITTERS = 100
 
 
-def _resolve_range(params: Mapping[str, Any]) -> tuple[str | None, str | None, str | None, ResponseReturnValue | None]:
-    """
-    Clamp the requested window to what the archive actually holds.
-
-    Returns (games_dir, start_date, end_date, error_response).
-    """
-    games_dir = get_school_games_directory()
-    earliest, latest = game_archive.date_bounds(games_dir)
-    if earliest is None:
-        return None, None, None, (jsonify({
-            'error': 'No games have been saved yet. Upload a game and choose Save Game first.'
-        }), 400)
-
-    start_date = _parse_date(params.get('start_date'), earliest)
-    end_date = _parse_date(params.get('end_date'), latest)
-    if start_date and end_date and start_date > end_date:
-        start_date, end_date = end_date, start_date
-
-    return games_dir, start_date, end_date, None
-
-
 @dataclass
 class _Selection:
-    """What a batting request resolved to: the date window, the school's archive over it and
-    the hitters it may ask about (every id must belong to this school's own archive)."""
+    """What a batting request resolved to: the selected games (their dates and the school's
+    archive over them) and the hitters it may ask about (every id must belong to this school's
+    own archive)."""
     games_dir: str
+    content_hashes: list[str]
     start_date: str
     end_date: str
     target: str
@@ -76,10 +58,12 @@ class _Selection:
 
 
 def _selection(params: Mapping[str, Any]) -> tuple[_Selection | None, ResponseReturnValue | None]:
-    games_dir, start_date, end_date, error = _resolve_range(params)
+    games_dir, games, error = resolve_games(params)
     if error:
         return None, error
-    assert games_dir is not None and start_date is not None and end_date is not None
+    assert games_dir is not None and games
+    hashes = [g['content_hash'] for g in games]
+    start_date, end_date = min(g['date'] for g in games), max(g['date'] for g in games)
 
     try:
         filters = PitchFilters.from_request(params.get('filters'))
@@ -90,15 +74,14 @@ def _selection(params: Mapping[str, Any]) -> tuple[_Selection | None, ResponseRe
     target = params.get('target', 'own')
     allowed = {
         h['id']: h for h in game_archive.list_hitters(
-            games_dir, current_user.school.trackman_id, target,
-            start_date=start_date, end_date=end_date,
+            games_dir, current_user.school.trackman_id, target, content_hashes=hashes,
         )
     }
-    source = game_archive.load_range_cached(games_dir, start_date, end_date)
+    source = game_archive.load_games_cached(games_dir, hashes)
     if source.empty:
-        return None, (jsonify({'error': 'No data in the selected date range.'}), 404)
+        return None, (jsonify({'error': 'No data in the selected games.'}), 404)
 
-    return _Selection(games_dir, start_date, end_date, target, source, allowed, filters, prefs), None
+    return _Selection(games_dir, hashes, start_date, end_date, target, source, allowed, filters, prefs), None
 
 
 def _card_payload(sel: _Selection, batter_id: str, *, charts_only: bool = False) -> dict[str, Any]:
@@ -138,6 +121,13 @@ def _card_payload(sel: _Selection, batter_id: str, *, charts_only: bool = False)
 @login_required
 def batting_page() -> ResponseReturnValue:
     return render_template('batting.html')
+
+
+@batting_bp.route('/api/batting/games')
+@login_required
+def batting_games() -> ResponseReturnValue:
+    """Archived games for the Games tab, each with its hitters for the Hitters tab."""
+    return games_listing('batters')
 
 
 @batting_bp.route('/api/batting/hitters')
@@ -213,6 +203,7 @@ def batting_report() -> ResponseReturnValue:
     bounds = pitch_filters.velo_bounds(selected_rows)
     pitch_type_options = pitch_filters.pitch_type_options(selected_rows)
     total_games = int(selected_rows['GameDate'].nunique()) if 'GameDate' in selected_rows.columns else 0
+    hash_qs = '&'.join(f'content_hash={quote(h)}' for h in sel.content_hashes)
 
     def stream() -> Generator[str, None, None]:
         yield json.dumps({
@@ -236,8 +227,7 @@ def batting_report() -> ResponseReturnValue:
                 yield json.dumps({'type': 'failed', 'batter_id': batter_id, 'error': str(e)}) + '\n'
                 continue
             card['pitch_by_pitch_url'] = (
-                f'/api/batting/pitch-by-pitch?batter_id={batter_id}&target={sel.target}'
-                f'&start_date={sel.start_date}&end_date={sel.end_date}')
+                f'/api/batting/pitch-by-pitch?batter_id={batter_id}&target={sel.target}&{hash_qs}')
             reports_built += 1
             yield json.dumps({'type': 'report', **card}) + '\n'
 
@@ -419,22 +409,26 @@ def batting_pitch_by_pitch() -> ResponseReturnValue:
     if filters is None:
         return jsonify({'error': 'Invalid filters.'}), 400
 
-    games_dir, start_date, end_date, error = _resolve_range(request.args)
+    params: dict[str, Any] = dict(request.args)
+    if 'content_hash' in request.args:
+        params['content_hashes'] = request.args.getlist('content_hash')
+    games_dir, games, error = resolve_games(params)
     if error:
         return error
-    assert games_dir is not None and start_date is not None and end_date is not None
+    assert games_dir is not None and games
+    hashes = [g['content_hash'] for g in games]
 
     target = request.args.get('target', 'own')
     hitters = game_archive.list_hitters(
-        games_dir, current_user.school.trackman_id, target,
-        start_date=start_date, end_date=end_date,
+        games_dir, current_user.school.trackman_id, target, content_hashes=hashes,
     )
     hitter = next((h for h in hitters if h['id'] == str(batter_id)), None)
     if hitter is None:
         return jsonify({'error': 'Hitter not found'}), 404
 
-    source = filters.apply(game_archive.load_range_cached(games_dir, start_date, end_date))
-    date_range = f'{_display_date(start_date)} - {_display_date(end_date)}'
+    source = filters.apply(game_archive.load_games_cached(games_dir, hashes))
+    dates = sorted(g['date'] for g in games)
+    date_range = f'{_display_date(dates[0])} - {_display_date(dates[-1])}'
     pbp_report = hitter_report.build_pitch_by_pitch_report(source, batter_id, date_range)
     if pbp_report is None:
         return jsonify({'error': 'No pitches match the current filters.'}), 404

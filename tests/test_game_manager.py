@@ -91,6 +91,16 @@ def test_list_games_counts_participants(games_dir):
     assert game['batter_count'] == 4
 
 
+def test_list_games_carries_the_requested_roles_players_for_one_side(games_dir):
+    """The report pages' player tabs are built from these, so the side split must hold."""
+    own = _by_date(game_archive.list_games(games_dir, HOME, role='pitchers'))['2026-03-01']
+    opp = _by_date(game_archive.list_games(games_dir, HOME, role='pitchers', target='opponent'))['2026-03-01']
+
+    assert [p['id'] for p in own['players']] == ['1001']   # Doe pitches for HOME
+    assert [p['id'] for p in opp['players']] == ['2002']   # Smith for AWAY
+    assert 'players' not in game_archive.list_games(games_dir, HOME)[0]
+
+
 def test_list_games_honors_the_date_range(games_dir):
     narrowed = game_archive.list_games(
         games_dir, HOME, start_date='2026-03-08', end_date='2026-03-08')
