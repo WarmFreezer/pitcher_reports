@@ -35,16 +35,24 @@
 
                 <h2>Create an Organization</h2>
                 <p>To access the full features of MSU Baseball Analytics, please create an organization.</p>
+                {% if invited_email %}
+                <p style="margin: 8px 0;">Plan: <strong>Tier 2 — tables + charts</strong>, no payment needed.</p>
+                {% else %}
                 <p style="margin: 8px 0;">
                     Plan: <strong>{{ 'Tier 1 — $249/yr — tables only' if tier == '1' else 'Tier 2 — $499/yr — tables + charts' }}</strong>
                     &nbsp;<a href="{{ url_for('auth.schools') }}" style="color: var(--text-secondary);">Change plan</a>
                 </p>
+                {% endif %}
                 <form method="POST" class="auth-form">
                     <input type="hidden" name="tier" value="{{ tier }}">
                     <input class="bubble bubble-field" type="name" name="name" value="{{ request.args.get('name', '') }}" placeholder="Organization Name" required><br>
                     <input class="bubble bubble-field" type="slug" name="slug" placeholder="Organization Slug" required><br>
+                    {% if invited_email %}
+                    <input class="bubble bubble-field" type="email" value="{{ invited_email }}" aria-label="Admin Email" readonly><br>
+                    {% else %}
                     <input class="bubble bubble-field" type="email" name="admin_email" value="{{ request.args.get('admin_email', '') }}" placeholder="Admin Email" required><br>
                     <input class="bubble bubble-field" type="email" name="confirm_admin_email" placeholder="Confirm Admin Email" required><br>
+                    {% endif %}
                     <input class="bubble bubble-field" type="text" name="trackman_id" placeholder="TrackMan Team ID" required><br>
 
                     <label class="checkbox-row"><input type="checkbox" name="newsletter_opt_in" value="1"> Email me news and updates</label>

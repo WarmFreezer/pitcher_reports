@@ -3,15 +3,16 @@
 ## Overview
 
 Mirrors `docs/pitching_report_pipeline.md` structurally, with two differences:
-a hitter report spans a date range across every archived game rather than a
-single selection, and it now has the same tier-3 custom-stats extension
+a hitter report usually spans many archived games (a date range) rather
+than one series, and it now has the same tier-3 custom-stats extension
 point the pitcher report does. Read the pitching doc first for shared
 concepts (`StatTable`, the `report_theme` zone constants) -- they aren't
 repeated here.
 
 1. **Selection & orchestration** -- `app/routes/batting.py`. Resolves the
-   requested date range against the archive, loops over each selected
-   hitter, and calls the next three stages.
+   selected games (ticked `content_hashes`, or a bare
+   `start_date`/`end_date` window via `utils.resolve_games`) against the
+   archive, loops over each selected hitter, and calls the next three stages.
 2. **Aggregation** -- `app/services/hitter_report.py`. Turns raw per-pitch
    TrackMan rows into per-hitter numbers (pandas aggregation, never
    row-by-row Python, per `CLAUDE.md`).
@@ -28,7 +29,7 @@ See the dedicated section below.
 
 ## Entry point: `app/routes/batting.py`
 
-Three routes share one `source` DataFrame (the archived games inside the date range, already
+Three routes share one `source` DataFrame (the selected archived games, already
 scoped to `current_user.school_id`), narrowed once by `PitchFilters.apply(source)` -- the pitch
 type checkboxes and pitch-velocity range on the page -- before any stat or chart is computed:
 
@@ -49,7 +50,7 @@ built on request (`/api/batting/pitch-by-pitch`), carrying the filters.
 ## Aggregation -- `app/services/hitter_report.py`
 
 Raw rows are expected to carry the TrackMan columns listed in
-`required_columns` (`hitter_report.py:63-83`) -- `BatterId`,
+`required_columns` (`hitter_report.py:60-80`) -- `BatterId`,
 `TaggedPitchType`, `PlateLocSide`/`PlateLocHeight`, `PitchCall`,
 `PlayResult`, `ExitSpeed`, `Angle`, `Bearing`, `Distance`, and friends. Key
 functions:
@@ -156,9 +157,7 @@ to them the way it does for `HitterDisciplineTable`/`BattedBallTable`.
 
 School 1's script
 (`app/storage/schools/1/assets/custom_hitter_report.py`) is the worked
-example -- unlike the pitcher tier's school-1 script (which has known-buggy
-placeholder stats, see the pitching doc's "Known gaps"), every stat it
-computes is real: Chase%/Whiff%/Zone Swing%/Damage% overall, a per-hit-type
+example -- every stat it computes is real: Chase%/Whiff%/Zone Swing%/Damage% overall, a per-hit-type
 Hard-Hit%/two-strike-rate table, a per-pitch-type two-strike-whiff%/damage%
 table, and an exit-velocity-vs-launch-angle scatter with the barrel zone
 shaded.

@@ -59,14 +59,14 @@ and renders the PDF's PNG, so a script never writes an image. `hitter_report.cus
 validates what comes back and skips anything invalid. Every call site
 wraps the module call in try/except and logs+returns `None` on failure — a broken
 custom script degrades that one section, never the rest of the report. See the root
-CLAUDE.md's TODO-adjacent note: this exec is unsandboxed by design (master-only,
+repo's TODO file ("custom-report uploads are unsandboxed"): this exec is unsandboxed by design (master-only,
 CLI-provisioned upload gate) — don't loosen who can upload one without adding real
 sandboxing first.
 
-Custom stats reach the web preview (not just the PDF) via `custom_stats_table.to_html()`
-in the JSON payload built by `pitching.py`/`batting.py` — if you add a new custom-*
-function, thread it through both the PDF (`report_lab_generator.py`) and the JSON dict,
-or it'll silently only show up in the download.
+Custom stats reach the web preview (not just the PDF) via the card payloads built in
+`pitcher_card.py`/`hitter_card.py` -- if you add a new custom-* function, thread it through
+both the PDF (`report_lab_generator.py`) and the card's payload dict, or it'll silently only
+show up in the download.
 
 ## report_lab_generator.py: branding + ink_mode
 

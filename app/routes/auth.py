@@ -6,7 +6,9 @@ from flask_login import login_user, logout_user, login_required, current_user
 
 from app.db.models import db, User, School, SchoolInvite, TierThreeRequest
 from app.services.auth import Auth, bcrypt
-from app.services.notifications import notify_tier3_interest, send_password_reset_email, send_verification_email
+from app.services.notifications import (
+    notify_school_signup, notify_tier3_interest, send_password_reset_email, send_verification_email,
+)
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -165,6 +167,50 @@ def schools_org() -> ResponseReturnValue:
         return redirect(url_for('auth.schools'))
 
     return render_template('schools.html', tier=tier)
+
+
+@auth_bp.route('/schools/invite/<token>', methods=['GET', 'POST'])
+def schools_invite(token: str) -> ResponseReturnValue:
+    """New-school signup from an emailed link (CLI create-signup-link): Tier 2, no Stripe checkout.
+
+    The admin email comes from the signed token, never the form, so a link is good for one organization."""
+    admin_email = Auth.school_signup_email(token)
+    if not admin_email:
+        flash('That signup link is invalid or has expired. Contact us for a new one.', 'danger')
+        return redirect(url_for('auth.schools'))
+    # shortcut: "used" means the email is an org's admin, so changing that email revives the link
+    # until it expires; store issued links in a table if that gets abused.
+    if School.query.filter(db.func.lower(School.admin_email) == admin_email).first():
+        flash('Your organization is already set up. Create your account or log in.', 'info')
+        return redirect(url_for('auth.register'))
+
+    if request.method == 'POST':
+        name = request.form.get('name', '').strip()
+        slug = request.form.get('slug', '').strip()
+        trackman_id = request.form.get('trackman_id', '').strip()
+
+        error = None
+        if not name or not slug or not trackman_id:
+            error = 'Please fill in every field.'
+        elif len(name) > 100 or len(slug) > 50 or len(trackman_id) > 20:  # column sizes on School
+            error = 'Name, slug or TrackMan ID is too long (max 100, 50 and 20 characters).'
+        elif School.query.filter_by(name=name).first():
+            error = 'Organization name already exists. Please choose a different name.'
+        if error:
+            flash(error, 'danger')
+            return redirect(url_for('auth.schools_invite', token=token))
+
+        # Active with no Stripe ids is the existing "permanent school" state
+        school = School(name=name, slug=slug, admin_email=admin_email, trackman_id=trackman_id,
+                        tier=2, stripe_subscription_status='active')
+        db.session.add(school)
+        db.session.commit()
+        session['newsletter_opt_in'] = bool(request.form.get('newsletter_opt_in'))
+        notify_school_signup(school)
+        flash(f'Organization created! Now create your user account with {admin_email}.', 'success')
+        return redirect(url_for('auth.register'))
+
+    return render_template('schools.html', tier='2', invited_email=admin_email)
 
 
 @auth_bp.route('/schools/tier3-interest', methods=['POST'])

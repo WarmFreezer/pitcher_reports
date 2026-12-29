@@ -1,5 +1,5 @@
 from app.db.models import db
-from app.db.models import SchoolInvite, User
+from app.db.models import School, SchoolInvite, User
 
 
 def _register_payload(school, **overrides):
@@ -342,3 +342,37 @@ def test_newsletter_email_wraps_the_post_in_the_branded_shell(app, make_school, 
     html, headers = sent[0]
     assert '<p>the post</p>' in html and '1 Test St' in html and 'Unsubscribe' in html
     assert 'Stat<span' in html and headers['List-Unsubscribe'].strip('<>') in html
+
+
+def test_signup_link_creates_tier2_school_without_payment_and_notifies_owner(app, client, monkeypatch):
+    sent = []
+    monkeypatch.setattr('app.services.notifications.send_email', lambda to, subj, html: sent.append((to, html)) or True)
+    app.config['APP_BASE_URL'] = 'https://example.test'
+    out = app.test_cli_runner().invoke(args=['create-signup-link', 'Coach@newschool.edu']).output
+    path = out.strip().split('https://example.test')[1]
+
+    assert b'coach@newschool.edu' in client.get(path).data
+    form = {'name': 'New <b>School', 'slug': 'new', 'trackman_id': 'NEW_SCH', 'admin_email': 'evil@other.edu', 'tier': '3'}
+    client.post(path, data={**form, 'trackman_id': 'X' * 21})
+    assert School.query.count() == 0
+
+    assert client.post(path, data=form).headers['Location'].endswith('/register')
+    school = School.query.one()
+    assert (school.admin_email, school.tier, school.is_active) == ('coach@newschool.edu', 2, True)
+    assert school.stripe_subscription_id is None
+    assert len(sent) == 1 and sent[0][0] == 'thomas@stat-line.app' and 'New &lt;b&gt;School' in sent[0][1]
+
+    client.post(path, data={**form, 'name': 'Second'})  # link is spent
+    assert School.query.count() == 1
+
+
+def test_signup_link_rejects_tampered_and_expired_tokens(app, client, monkeypatch):
+    from app.services import auth as auth_mod
+    token = auth_mod.Auth.school_signup_token('coach@newschool.edu')
+    form = {'name': 'N', 'slug': 'n', 'trackman_id': 'N'}
+    client.post(f'/schools/invite/{token}x', data=form)
+    # a token issued for another purpose must not work here
+    client.post(f'/schools/invite/{auth_mod.Auth.verification_token("coach@newschool.edu")}', data=form)
+    monkeypatch.setattr(auth_mod, 'SIGNUP_LINK_MAX_AGE', -1)
+    client.post(f'/schools/invite/{token}', data=form)
+    assert School.query.count() == 0

@@ -1,5 +1,7 @@
 # Test Plan: School Slug → School ID Migration
 
+> **Status: complete.** Storage is keyed by `school.id` (`storage/schools/{id}/...`) and the unique constraint on `schools.slug` was dropped in migration `7fa9fe631f29`. Kept for reference: tests and `storage_migration.py` cite its categories. Line numbers below are from when it was written.
+
 ## Goal
 
 `School.slug` (`app/db/models.py:12`, currently `db.Column(db.String(50), unique=True, nullable=False)`)

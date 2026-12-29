@@ -4,7 +4,7 @@
 
 Turn a raw TrackMan export into branded, coach-ready reports in about the time it takes to walk from the field to the office.
 
-Stat_Line is a hosted, school-scoped web application. Your staff uploads a game file; the app returns pitch heat maps, movement profiles, hitter spray charts, plate-discipline tables, and print-ready PDFs carrying your school's colors and logo. Data from one program is never visible to another.
+Stat_Line is a hosted, school-scoped web application. Your staff uploads and saves a game file; the app returns pitch heat maps, movement profiles, hitter spray charts, plate-discipline tables, and print-ready PDFs carrying your school's colors and logo. Data from one program is never visible to another.
 
 Deployed on [Railway](https://railway.app) with automated SSL.
 
@@ -14,7 +14,7 @@ Deployed on [Railway](https://railway.app) with automated SSL.
 
 ### Turn a game file into a report before the bus leaves
 
-A TrackMan export is thousands of rows nobody reads. Upload it and Stat_Line returns one row per pitch type, ranked by usage:
+A TrackMan export is thousands of rows nobody reads. Upload and save it, then open **Pitching** and pick one game or several (a weekend series reads as one report). Stat_Line returns one row per pitch type, ranked by usage:
 
 | Group | Columns |
 |---|---|
@@ -26,7 +26,7 @@ A TrackMan export is thousands of rows nobody reads. Upload it and Stat_Line ret
 | **Release** | `RelH`, `RelS`, `Ext.` — height, side, and extension |
 | **Results** | `Zone%`, `Chase%`, `CSW%` |
 
-Alongside the table: heat maps split by batter handedness, and a break map showing the whole arsenal at a glance with the pitcher's arm angle computed from it. Every pitcher gets an individual PDF, plus one merged file for the whole staff.
+Alongside the table: heat maps split by batter handedness, and a break map showing the whole arsenal at a glance with the pitcher's arm angle computed from it. Filter any report by pitch type and velocity range, switch charts between heat map and scatter, and color by pitch type or velocity. Export one pitcher's PDF or one merged file for the whole staff, plus a pitch-by-pitch PDF of every at-bat.
 
 You also get pitch usage broken out separately against left- and right-handed batters, which is where platoon problems show up first.
 
@@ -34,13 +34,17 @@ You can point the same file at the other dugout. Flip to **Opponent** and the ap
 
 ### Scout hitters across a time frame, not just a game
 
-One game tells you very little about a hitter. The **Batting** page works across your saved game archive: choose a hitter and a date range, and the report is built from every game in that window.
+One game tells you very little about a hitter. The **Batting** page works across your saved game archive: pick a date range, tick the games and hitters you want, and the report is built from every pitch they saw.
 
 - **Spray charts split by pitcher handedness** — where the ball actually lands, sized by exit velocity and shaped by batted-ball type, so pull tendencies and platoon splits are visible at a glance
 - **Slash line and batted-ball profile** — AVG / OBP / SLG / OPS, hard-hit rate, average and max exit velocity, launch angle, ground-ball and fly-ball mix
 - **Plate discipline by pitch type** — swing, whiff, chase, and contact rates, so you can see which pitch is actually beating a hitter
 
 Point it at opponents to build a defensive positioning card, or at your own roster to track a swing change over the back half of a season.
+
+### See which catchers are earning strikes
+
+The **Catching** page uses the same game and player picker to build framing reports: every taken pitch is scored by how likely it was to be called a strike, so you can see who steals strikes on the edges and who gives them away.
 
 ### Track development over a season, not just a start
 
@@ -68,11 +72,11 @@ Stat_Line reads the TrackMan export as-is — `.csv`, `.xlsx`, or `.xls`, no ref
 | Stage | What your staff does |
 |---|---|
 | **Setup, once** | Register the school, subscribe, set colors and logo, upload the roster |
-| **After each game** | Upload the TrackMan file, review the reports, click **Save Game** |
+| **After each game** | Upload the TrackMan file, confirm the summary, click **Save Game**, then open **Pitching** |
 | **Before a series** | Upload the opponent's file with **Opponent** selected; build hitter reports over a date range |
 | **Through the season** | Watch the dashboard trends; export to Excel or PDF as needed |
 
-**Save Game** is the step that matters most. It persists the outing to your database *and* archives the raw file, which is what makes date-ranged hitting reports possible later. A game that is uploaded but never saved produces reports for that day only.
+**Save Game** is the step that matters most. Every report (pitching, batting and catching) is built from the saved game archive, so a file that is uploaded but never saved produces no reports at all. Saving archives the raw file and writes the outing to the dashboard database. Mark a file as **practice** to keep it reportable without counting it in the dashboard or season totals. Saved games can be reviewed and deleted from the upload page.
 
 ---
 
@@ -90,7 +94,7 @@ Tables and statistics are always available. **Charts — heat maps, break maps, 
 - **Database**: PostgreSQL (production) / SQLite (local dev), managed with Flask-Migrate
 - **Auth**: Flask-Login + Flask-Bcrypt
 - **PDF Generation**: ReportLab
-- **Visualizations**: Matplotlib + Seaborn
+- **Visualizations**: Plotly.js in the browser (figures built server-side as JSON); ReportLab vector drawings for pitch-by-pitch PDFs
 - **Payments**: Stripe (Embedded Checkout + Webhooks)
 - **Production Server**: Gunicorn
 - **Deployment**: Railway
@@ -156,10 +160,15 @@ flask --app app.main seed-pitch-types    # Populate the pitch_types lookup table
 # Schools
 flask --app app.main create-school-func NAME SLUG PRIMARY SECONDARY TERTIARY ACCENT LIGHT DARK
 flask --app app.main list-schools
+flask --app app.main create-signup-link EMAIL [EMAIL ...]   # Print a 30-day, no-payment Tier 2 signup link per admin email; run with production's APP_SECRET_KEY + APP_BASE_URL
 
 # Users
 flask --app app.main create-user-func EMAIL PASSWORD [--first-name X] [--last-name Y] [--school-id N] [--role admin|member]
 flask --app app.main list-users
+
+# Storage
+flask --app app.main rebuild-game-index       # Rebuild every school's games/index.json manifest
+flask --app app.main migrate-school-storage   # One-time: move storage from slug-keyed to id-keyed dirs (idempotent)
 ```
 
 ### Deployment
@@ -190,7 +199,7 @@ Hitting reports additionally use `Batter`, `BatterId`, `PitcherThrows`, `PlayRes
 
 ## School Branding
 
-Branding lives in `app/storage/schools/{slug}/assets/branding.json` and is normally set through the subscription page rather than edited by hand.
+Branding lives in `app/storage/schools/{school_id}/assets/branding.json` and is normally set through the subscription page rather than edited by hand.
 
 ```json
 {
@@ -230,34 +239,44 @@ pitcher_reports/
 │   ├── main.py                     # App factory, blueprint registration, storage routes
 │   ├── cli.py                      # Flask CLI commands
 │   ├── db/
-│   │   ├── models.py               # School, User, Pitcher, Outing, Pitch_Types, Outing_Pitch_Stat
+│   │   ├── models.py               # School, User, SchoolInvite, TierThreeRequest, Pitcher, Outing, Pitch_Types, Outing_Pitch_Stat
 │   │   └── session.py
 │   ├── routes/
 │   │   ├── auth.py                 # Login, registration, school signup
 │   │   ├── pages.py                # Dashboard, team overview, Excel exports
-│   │   ├── upload.py               # Game upload, pitcher reports, save game
-│   │   ├── batting.py              # Date-ranged hitting reports and PDF export
+│   │   ├── upload.py               # Game upload, save game, saved-game manager
+│   │   ├── pitching.py             # Pitcher reports, PDF export, pitch-by-pitch PDFs
+│   │   ├── batting.py              # Hitter reports, PDF export, pitch-by-pitch PDFs
+│   │   ├── catching.py             # Catcher framing reports and PDF export
+│   │   ├── master.py               # Master-only school admin (tiers, branding, custom reports)
 │   │   ├── account.py              # Account settings
 │   │   ├── subscription.py         # Billing, branding, roster, player photos
 │   │   ├── payments.py             # Stripe checkout + webhooks
-│   │   └── utils.py                # Shared storage-path and toast helpers
+│   │   └── utils.py                # Storage paths, game selection, chart prefs, export workdir
 │   ├── services/
 │   │   ├── auth.py
 │   │   ├── branding_loader.py
 │   │   ├── file_validator.py
-│   │   ├── report.py               # Pitcher stats + heat/break maps
-│   │   ├── hitter_report.py        # Hitter stats + spray charts
-│   │   ├── report_theme.py         # Shared plot theme, colors, strike zone
+│   │   ├── report.py               # Pitcher stats aggregation
+│   │   ├── hitter_report.py        # Hitter stats aggregation
+│   │   ├── catching_report.py      # Catcher framing aggregation
+│   │   ├── *_card.py               # One pitcher/hitter/catcher's tables + figures
+│   │   ├── pitch_filters.py        # Pitch type / velocity filters
+│   │   ├── plotly_charts.py        # Plotly figure specs (drawn by the browser)
+│   │   ├── ab_chart.py             # Vector at-bat panels for pitch-by-pitch PDFs
+│   │   ├── chart_images.py         # Validates browser-rendered chart PNGs for PDFs
+│   │   ├── custom_report_loader.py # Tier-3 school scripts
+│   │   ├── report_theme.py         # Strike zone, pitch order and colors
 │   │   ├── game_archive.py         # Per-school raw game archive + manifest
 │   │   ├── team_stats.py           # Database persistence for saved games
 │   │   └── report_lab_generator.py # ReportLab PDF generation
 │   ├── static/
 │   ├── storage/
-│   │   └── schools/{slug}/
+│   │   └── schools/{school_id}/
 │   │       ├── assets/             # branding.json, logo, roster, player photos
-│   │       ├── temp/               # Generated charts (per-user)
+│   │       ├── temp/               # Staged uploads and export scratch (per-user)
 │   │       ├── games/              # Archived game files + index.json manifest
-│   │       └── reports/            # Generated PDFs (per-user)
+│   │       └── reports/            # Pitch-by-pitch PDFs (per-user)
 │   └── templates/
 ├── migrations/                     # Alembic migration files
 ├── tests/

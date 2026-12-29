@@ -4,12 +4,14 @@ import urllib.error
 import urllib.request
 
 from flask import current_app, url_for
+from markupsafe import escape
 
-from app.db.models import TierThreeRequest, User
+from app.db.models import School, TierThreeRequest, User
 from app.services.auth import Auth
 
 RESEND_URL = 'https://api.resend.com/emails'
 FROM_ADDRESS = 'Stat Line <no-reply@stat-line.app>'
+OWNER_ADDRESS = 'thomas@stat-line.app'
 
 
 def notify_tier3_interest(request: TierThreeRequest) -> None:
@@ -43,14 +45,34 @@ def send_email(to: str, subject: str, html: str, headers: dict | None = None) ->
         return False
 
 
+def notify_school_signup(school: School) -> bool:
+    """Tell the owner an organization signed up through an emailed signup link."""
+    body = (f'<p><strong>{escape(school.name)}</strong> signed up with a signup link (Tier {school.tier}, no payment).</p>'
+            f'<p>Admin email: {escape(school.admin_email)}<br>Slug: {escape(school.slug)}<br>'
+            f'TrackMan ID: {escape(school.trackman_id)}</p>')
+    return send_email(OWNER_ADDRESS, f'New signup: {school.name}', _email_shell(body, 'Stat_Line signup notification'))
+
+
 def send_verification_email(user: User) -> bool:
     """Email the user a signed, expiring link that marks their address verified."""
     base = current_app.config.get('APP_BASE_URL') or ''
     link = base + url_for('auth.verify_email', token=Auth.verification_token(user.email))
-    html = (f'<p>Hi {user.first_name},</p>'
-            f'<p><a href="{link}">Verify your email address</a> to finish setting up your Stat Line account. '
-            f'This link expires in 24 hours.</p>')
-    return send_email(user.email, 'Verify your Stat Line email', html)
+    p = 'style="margin:0 0 16px;font-size:15px;line-height:1.6;"'
+    body = (
+        f'<h1 style="margin:0 0 16px;font-family:Georgia,serif;font-size:22px;color:{NAVY};">Verify your email</h1>'
+        f'<p {p}>Hi {escape(user.first_name)},</p>'
+        f'<p {p}>Confirm this address to finish setting up your Stat_Line account.</p>'
+        # Table-wrapped link: the button style most email clients (Outlook included) render.
+        '<table role="presentation" cellpadding="0" cellspacing="0" style="margin:8px 0 24px;"><tr>'
+        f'<td style="background:{NAVY};border-radius:4px;border-bottom:3px solid {GOLD};">'
+        f'<a href="{link}" style="display:inline-block;padding:12px 28px;font-size:15px;font-weight:bold;'
+        'color:#ffffff;text-decoration:none;">Verify email address</a></td></tr></table>'
+        f'<p {p}>This link expires in 24 hours.</p>'
+        '<p style="margin:0;font-size:13px;line-height:1.5;color:#666666;">Button not working? Paste this link into your browser:<br>'
+        f'<a href="{link}" style="color:{NAVY};word-break:break-all;">{link}</a></p>'
+    )
+    footer = "You received this because this address was used to sign up for Stat_Line. If that wasn't you, you can ignore this email."
+    return send_email(user.email, 'Verify your Stat_Line email', _email_shell(body, footer))
 
 
 def send_password_reset_email(user: User, code: str) -> bool:
@@ -67,9 +89,8 @@ def send_password_reset_email(user: User, code: str) -> bool:
 NAVY, GOLD = '#0B1F3A', '#E8B84B'
 
 
-def _newsletter_shell(body: str, unsub: str, address: str) -> str:
-    """The post's HTML (the same file the News page shows) inside a branded email layout with the
-    unsubscribe footer."""
+def _email_shell(body: str, footer: str) -> str:
+    """Wrap an email body (and footer HTML) in the branded Stat_Line layout."""
     return (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -87,8 +108,7 @@ def _newsletter_shell(body: str, unsub: str, address: str) -> str:
         f'{body}</td></tr>'
         '<tr><td style="padding:18px 28px;background:#f7f5f1;border-top:1px solid #e3e0da;'
         'font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#666666;">'
-        f'You are receiving this because you opted in to Stat_Line updates. <a href="{unsub}" style="color:#666666;">Unsubscribe</a>'
-        f'<br>{address}</td></tr>'
+        f'{footer}</td></tr>'
         '</table></td></tr></table></body></html>'
     )
 
@@ -97,7 +117,9 @@ def send_newsletter_email(email: str, subject: str, html: str) -> bool:
     """Send one newsletter with the recipient's own one-click unsubscribe link (footer + RFC 8058 headers)."""
     base = current_app.config.get('APP_BASE_URL') or ''
     unsub = f"{base}/unsubscribe/{Auth.unsubscribe_token(email)}"
-    body = _newsletter_shell(html, unsub, os.environ.get('NEWSLETTER_ADDRESS', ''))
+    footer = (f'You are receiving this because you opted in to Stat_Line updates. '
+              f'<a href="{unsub}" style="color:#666666;">Unsubscribe</a><br>{os.environ.get("NEWSLETTER_ADDRESS", "")}')
+    body = _email_shell(html, footer)
     return send_email(email, subject, body, headers={
         'List-Unsubscribe': f'<{unsub}>',
         'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',

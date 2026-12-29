@@ -4,8 +4,9 @@
 
 A pitcher report goes through four stages, each in its own module:
 
-1. **Selection & orchestration** — `app/routes/pitching.py`. Resolves which
-   TrackMan rows belong to the request, loops over each pitcher, and calls
+1. **Selection & orchestration** — `app/routes/pitching.py`. Loads the
+   selected games from the school's saved archive (an uploaded file must be
+   saved before it can be reported on), loops over each pitcher, and calls
    the next three stages.
 2. **Aggregation** — `app/services/report.py`. Turns raw per-pitch TrackMan
    rows into per-pitcher/per-pitch-type numbers (pandas `groupby`-style
@@ -23,7 +24,9 @@ owns. See the dedicated section below.
 
 ## Entry point: `app/routes/pitching.py`
 
-Three routes share one `source` DataFrame (the selected archived games, already scoped to
+The page's Games / Pitchers tabs pick games by `content_hash` (`GET /api/pitching/games` lists
+them) and, optionally, pitchers by id; the Own/Opponent switch picks which side's arms get
+reports. Three routes share one `source` DataFrame (the selected archived games, already scoped to
 `current_user.school_id`), narrowed once by `PitchFilters.apply(source)` -- the pitch type
 checkboxes and velocity range on the page -- before any stat or chart is computed:
 
@@ -60,19 +63,19 @@ ZONE_TOP = 3.5
   or a scalar. **NaN locations fall out as `False` for `in_zone` and `True`
   for `out_of_zone`** — an untracked pitch is treated as not-a-strike, never
   as evidence of one.
-- `make_strike_zone()` draws the same box as a dashed `Rectangle` for the
-  other charts (the Plotly location chart reads the constants directly) — the constants above are the single source of
-  truth, so the drawn box and the in/out-zone math can't drift apart.
-- **Shadow zone**: `baseball_width = 0.24` ft (one ball-width) padding
-  outside the rulebook zone, drawn by `make_shadow_zone()` as a dotted
-  outline. This is a *visual* borderline-pitch indicator only — it is not
-  read by any `in_zone`/`out_of_zone` call, so nothing currently treats a
-  shadow-zone pitch as a strike.
-- `make_homeplate()` draws home plate at the front of the zone purely for
-  orientation in heatmap plots.
+- `strike_probability(side, height)` — a smooth called-strike probability
+  around the rulebook edge, used by the catcher framing report.
+- The drawn zone reads the same constants: `plotly_charts` (dashed zone,
+  dotted shadow zone, home plate) and `ab_chart` (pitch-by-pitch panels) —
+  so the drawn box and the in/out-zone math can't drift apart.
+- **Shadow zone**: `BASEBALL_WIDTH = 0.24` ft (one ball-width) padding
+  outside the rulebook zone, drawn as a dotted outline. This is a *visual*
+  borderline-pitch indicator only — it is not read by any
+  `in_zone`/`out_of_zone` call, so nothing treats a shadow-zone pitch as a
+  strike.
 
 Every consumer of zone logic — `report.build_table()`'s chase% calculation,
-`report.py`'s heat maps, and a school's own `custom_pitcher_report.py` (see
+the chart drawing above, and a school's own `custom_pitcher_report.py` (see
 below) — imports `in_zone`/`out_of_zone` from here rather than re-deriving
 the bounds.
 
@@ -168,10 +171,10 @@ same shape: any exception is caught and logged, returning `None`.
 Each school may optionally provide
 `app/storage/schools/<school_id>/assets/custom_pitcher_report.py`. If the
 file doesn't exist, the whole tier is skipped silently — no error, no empty
-section. If it exists, it's loaded dynamically via `importlib` (once in
-`report.py`, once more in `report_lab_generator.py` — each load re-execs the
-file, they are not sharing a cached module) and may define up to three
-functions:
+section. If it exists, it's loaded via
+`custom_report_loader.load_custom_module()` — called once per hook by
+`report.py` and once more by `report_lab_generator.py`; each call re-execs
+the file, there is no cached module — and may define up to three functions:
 
 | Function | Signature | Called from | Purpose |
 |---|---|---|---|
@@ -189,10 +192,12 @@ strings (pre-rounded, `%`-suffixed where relevant) — there is no shared
 `PitcherStatsTable`/`PitchUsageTable`.
 
 School 1's script (`app/storage/schools/1/assets/custom_pitcher_report.py`)
-is the only one in the repo today and is a useful worked example — it
-defines an `early_execution()` helper (percentage of 0-0/0-1/1-0/1-1-count
-pitches thrown in the zone) that both `get_stats` and `get_pitch_type_stats`
-call into.
+is a useful worked example (school 2 has one too) — it defines helpers such
+as `early_execution()` (percentage of 0-0/0-1/1-0/1-1-count pitches thrown
+in the zone), `late_execution()`, `putaway()` and `r2k()` that both
+`get_stats` and `get_pitch_type_stats` call into, and returns two pitch-type
+tables (contact/decision and execution/location). Its stat display names are
+deliberately obfuscated ("Zing Index", "Anvil %", ...).
 
 ## Charts
 
@@ -204,21 +209,3 @@ A heatmap is a per-pitch-type Gaussian KDE, falling back to points for a type wi
 8 pitches; colored by velocity it shows mean velocity per cell. The velocity scale runs from
 the pitcher's own first to third quartile, taken before filtering so colors keep their meaning
 as the sliders move. The at-bat panels in the pitch-by-pitch PDFs are not Plotly: `ab_chart.py` draws each as native ReportLab vector shapes (full flight paths and numbered plate dots colored on the same cool-to-hot scale, from `velo_scale.py`), so they cost almost nothing and need no browser or image files.
-
-## Known gaps (as of writing)
-
-- Several stats are still hardcoded placeholders pending a real calculation:
-  pitcher-level Early/Late Execution, Putaway, R2K, Non-Competitive
-  (`custom_pitcher_report.py:68-72`), and pitch-type-level Overall
-  Execution/Late Execution/zone-location (`custom_pitcher_report.py:112-118`).
-- `custom_pitcher_report.py:134-136` reads an undefined `zone_location` name
-  — the single `zone_location` variable was split into
-  `inner_zone_location`/`middle_zone_location`/`outer_zone_location`
-  (`:116-118`) but the three dict entries weren't updated to match. This
-  raises `NameError` inside `get_pitch_type_stats()`; it's caught by
-  `report.custom_pitch_type_stats_table()`'s `try/except`, so today it just
-  means the custom pitch-type table silently doesn't render rather than
-  crashing the report.
-- Some computed ratios (e.g. Swing Decision, Ground Ball%) can read over
-  100% because the numerator and denominator aren't always drawn from
-  matching pitch subsets — a stat-correctness issue, not a wiring one.

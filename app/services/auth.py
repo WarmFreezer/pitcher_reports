@@ -12,6 +12,7 @@ db = models.db
 User = models.User
 
 VERIFY_MAX_AGE = 24 * 60 * 60  # seconds a verification link stays valid
+SIGNUP_LINK_MAX_AGE = 30 * 24 * 60 * 60  # seconds an emailed school signup link stays valid
 RESET_TTL = 15 * 60            # seconds a password-reset code stays valid
 RESET_MAX_ATTEMPTS = 5         # wrong guesses before the code is burned
 RESET_RESEND_GAP = 60          # seconds before another code can be requested
@@ -140,6 +141,20 @@ class Auth:
         user.newsletter_opt_in = False
         db.session.commit()
         return True
+
+    @staticmethod
+    def school_signup_token(email: str) -> str:
+        """Signed token letting this address create one organization without payment."""
+        return URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt='school-signup').dumps(email.strip().lower())
+
+    @staticmethod
+    def school_signup_email(token: str) -> str | None:
+        """The admin address a signup link was issued to, or None if it is bad or expired."""
+        try:
+            return URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt='school-signup').loads(
+                token, max_age=SIGNUP_LINK_MAX_AGE)
+        except BadSignature:
+            return None
 
     @staticmethod
     def confirm_email(token: str) -> bool:

@@ -165,6 +165,19 @@ def register_cli_commands(app: Flask) -> None:
         Auth.create_user(email, password, first_name, last_name, school.id, role)
         print(f"User '{email}' created successfully with role '{role}'.")
 
+    @app.cli.command("create-signup-link")
+    @click.argument("emails", nargs=-1, required=True)
+    @with_appcontext
+    def create_signup_link(emails: tuple[str, ...]) -> None:
+        """Print a no-payment Tier 2 organization signup link for each admin email."""
+        base = current_app.config['APP_BASE_URL']
+        if not base:
+            raise click.ClickException("Set APP_BASE_URL first (the links are built from it).")
+        for email in emails:
+            if '@' not in email:
+                raise click.ClickException(f"'{email}' is not an email address.")
+            click.echo(f"{email}: {base}/schools/invite/{Auth.school_signup_token(email)}")
+
     DRY_RUN_ADDRESS = 'thomas@stat-line.app'
 
     @app.cli.command("send-newsletter")
